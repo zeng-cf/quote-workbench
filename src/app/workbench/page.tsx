@@ -1,10 +1,10 @@
 import { Workbench } from "@/components/workbench";
 import { extractionMode } from "@/lib/ai";
-import { listProducts } from "@/lib/quote-service";
+import { listPublicProducts } from "@/lib/quote-service";
 
 export const dynamic = "force-dynamic";
 
 export default async function WorkbenchPage() {
-  const products = await listProducts().catch(() => []);
+  const products = await listPublicProducts();
   return <Workbench catalog={products} mode={extractionMode()} />;
 }

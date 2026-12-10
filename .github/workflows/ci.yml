@@ -1,0 +1,44 @@
+name: QuoteWorkbench CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Start isolated PostgreSQL with a per-job password
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          docker run --detach --rm --name quote-ci -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=quote_ci -e POSTGRES_DB=quote_ci_test -e POSTGRES_PASSWORD \
+            --health-cmd 'pg_isready -h 127.0.0.1 -U quote_ci -d quote_ci_test' \
+            --health-interval 2s --health-timeout 5s --health-retries 15 pgvector/pgvector:0.8.2-pg14-bookworm
+          for attempt in {1..30}; do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' quote-ci)" = healthy ]; then break; fi
+            sleep 2
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' quote-ci)" = healthy
+          address="$(docker port quote-ci 5432/tcp)"
+          url="postgres://quote_ci:$POSTGRES_PASSWORD@$address/quote_ci_test"
+          printf '%s\n' "DATABASE_URL=$url" "QUOTE_TEST_DATABASE_URL=$url" "QUOTE_HYBRID_TEST_DATABASE_URL=$url" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run db:push && npm run db:migrate && npm run db:migrate && npm run db:seed
+      - run: npm test
+      - run: npm run build
+      - run: docker build --tag quoteworkbench:ci .
+      - if: always()
+        run: docker stop quote-ci || true

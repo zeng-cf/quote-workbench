@@ -1,20 +1,27 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { productCatalog, quoteItems, quoteRequests } from "@/db/schema";
-import { extractSpecs, extractionMode } from "./ai";
-import { type ExportResult, type ExtractedItem, type HistoryQuote, type ParseResult, type QuoteLine, type reviewSchema } from "./contracts";
+import { productCatalog, quoteItems, quoteRequests, skuAliases } from "@/db/schema";
+import { aliasCorrections, normalizeAlias } from "./aliases";
+import { type ReviewResult, type ExtractedItem, type HistoryQuote, type ParseProgress, type ParseResult, type QuoteLine, type SourceSpan, type reviewSchema } from "./contracts";
 import { InputError } from "./http";
-import { audit, candidates, marginBps, similarity } from "./rules";
+import { publicProduct } from "./public-catalog";
+import { matchQuoteSpecs } from "./quote-matching";
+import { canPersistReview, issueReviewToken, ownsQuote } from "./review-access";
+import { audit, marginBps, similarity } from "./rules";
+import { locateSources } from "./source-spans";
 import type { z } from "zod";
 
 /** 将数据库可空规格列还原成共享的审校输入。 */
 function readSpec(item: typeof quoteItems.$inferSelect): ExtractedItem {
+  const needsConfirmation = item.riskFlags.find(({ code }) => code === "evidence")?.fields;
   return { raw: item.rawSpecText, category: item.parsedCategory, voltage: item.parsedVoltage, current: item.parsedCurrent,
-    protection: item.protectionLevel, certifications: item.certifications, quantity: item.quantity };
+    protection: item.protectionLevel, certifications: needsConfirmation?.includes("certifications") ? null : item.certifications,
+    quantity: item.quantity, ...(needsConfirmation ? { needsConfirmation } : {}) };
 }
 
 /** 以稳定次序读取内部脱敏标准品；编辑和导出仍重新读取数据库版本。 */
 export function listProducts() { return db.select().from(productCatalog).orderBy(asc(productCatalog.skuCode)); }
+export async function listPublicProducts() { return (await listProducts()).map(publicProduct); }
 
 /** 仅查询标记为历史的脱敏案例，按规格相似度取前两份并附计价明细。 */
 async function recallHistory(specs: ExtractedItem[]): Promise<HistoryQuote[]> {
@@ -36,35 +43,52 @@ async function recallHistory(specs: ExtractedItem[]): Promise<HistoryQuote[]> {
     .sort((left, right) => right.similarity - left.similarity || left.id.localeCompare(right.id)).slice(0, 2);
 }
 
-/** 结构化提取后才进行代码匹配；事务保存草稿及其原始证据和预警。 */
-export async function createQuote(title: string, text: string, allowExternalModel: boolean): Promise<ParseResult> {
-  const mode = extractionMode(allowExternalModel);
+/** 先按可信来源行匹配，再保存原文、来源和确定性预警。 */
+export async function createQuote(title: string, text: string, allowExternalModel: boolean, sources: SourceSpan[] = [],
+  options: { signal?: AbortSignal; progress?: (event: ParseProgress) => void; notice?: string } = {}): Promise<ParseResult> {
+  options.signal?.throwIfAborted();
   const products = await listProducts();
   if (!products.length) throw new InputError("标准产品库为空，请先运行 pnpm db:seed。", 503);
-  let specs: ExtractedItem[];
-  try { specs = await extractSpecs(text, allowExternalModel); }
-  catch { throw new InputError(mode.startsWith("AI") ? "模型抽取失败：请检查接口配置、响应时间和返回结构。" : "规则演示无法校验这些规格；请检查数量、单位和行数。", mode.startsWith("AI") ? 502 : 422); }
+  const { mode, notice, matches } = await matchQuoteSpecs(text, products, {
+    external: allowExternalModel, signal: options.signal, progress: options.progress,
+    lookupAliases: async (rows) => {
+      const keys = [...new Set(rows.map(normalizeAlias).filter((key) => key !== null))];
+      const records = keys.length ? await db.select({ key: skuAliases.rawDescription, sku: skuAliases.standardSkuId })
+        .from(skuAliases).where(inArray(skuAliases.rawDescription, keys)) : [];
+      return new Map(records.map(({ key, sku }) => [key, sku]));
+    },
+  });
+  options.signal?.throwIfAborted();
+  const specs = matches.map(({ spec }) => spec);
   if (!specs.length) throw new InputError("没有识别到明细，请使用示例或补充清晰的品类、规格和数量。", 422);
   const history = await recallHistory(specs);
+  const positions = locateSources(text, sources, specs.map(({ raw }) => raw));
+  options.signal?.throwIfAborted();
   return db.transaction(async (tx) => {
+    options.signal?.throwIfAborted();
     const [request] = await tx.insert(quoteRequests).values({ title, rawInputText: text }).returning();
-    const lines = specs.map((spec, position) => {
-      const product = candidates(spec, products)[0];
-      const line: QuoteLine = { id: crypto.randomUUID(), spec, skuId: product?.id ?? null, quantity: spec.quantity, unitPrice: product?.standardPrice ?? null };
+    const lines = matches.map(({ spec, product, candidateSkuIds, alias }, position) => {
+      const line: QuoteLine = { id: crypto.randomUUID(), spec, skuId: product?.id ?? null, quantity: spec.quantity,
+        unitPrice: product?.standardPrice ?? null, sources: positions[position], matched_by: alias ? "alias_flywheel" : undefined, candidateSkuIds };
       return { line, product, position, riskFlags: audit(line, product) };
     });
     await tx.insert(quoteItems).values(lines.map(({ line, product, position, riskFlags }) => ({
-      id: line.id, requestId: request.id, position, rawSpecText: line.spec.raw, parsedCategory: line.spec.category,
+      id: line.id, requestId: request.id, position, rawSpecText: line.spec.raw, sourceLabels: line.sources?.length ? line.sources : null, parsedCategory: line.spec.category,
       parsedVoltage: line.spec.voltage, parsedCurrent: line.spec.current, protectionLevel: line.spec.protection,
-      certifications: line.spec.certifications, quantity: line.quantity, matchedSkuId: line.skuId,
+      certifications: line.spec.certifications ?? [], quantity: line.quantity, matchedSkuId: line.skuId,
       unitPrice: line.unitPrice, marginRate: product ? marginBps(line.unitPrice, product.baseCost) : null, riskFlags,
     })));
-    return { requestId: request.id, title, mode, history, lines: lines.map(({ line, riskFlags }) => ({ ...line, riskFlags })) };
+    options.signal?.throwIfAborted();
+    return { requestId: request.id, reviewToken: issueReviewToken(request.id), title, mode, notice: options.notice ?? notice, history,
+      lines: lines.map(({ line, riskFlags }) => ({ ...line, riskFlags: riskFlags.filter(({ code }) => code !== "margin") })) };
   });
 }
 
-/** 锁定询价、核对全量明细和 SKU、重算风险；导出返回不含内部成本的审定快照。 */
-export async function reviewQuote(input: z.infer<typeof reviewSchema>): Promise<ExportResult> {
+/** 锁定询价并重算风险；仅在审校通过后，从实际 SKU 变更写入别名。 */
+export async function reviewQuote(input: z.infer<typeof reviewSchema>, caller: Request): Promise<ReviewResult> {
+  if (!ownsQuote(input.requestId, input.reviewToken)) throw new InputError("无权审校此询价，请在当前会话重新解析。", 403);
+  const mayPersist = canPersistReview(caller);
+  if (!mayPersist && !input.acknowledgeRisks) throw new InputError("演示审校须确认已核对可能存在的预警。", 409);
   return db.transaction(async (tx) => {
     const [request] = await tx.select().from(quoteRequests).where(eq(quoteRequests.id, input.requestId)).for("update");
     if (!request || request.isHistorical) throw new InputError("询价单不存在。", 404);
@@ -81,15 +105,27 @@ export async function reviewQuote(input: z.infer<typeof reviewSchema>): Promise<
         throw new InputError("已导出快照不可改写；请重新解析创建新询价。", 409);
       }
       const riskFlags = request.status === "exported" ? item.riskFlags : audit({ ...edit, spec: readSpec(item) }, product);
-      return { edit, product, riskFlags };
+      return { edit, product, riskFlags, item };
     });
-    if (lines.some((line) => line.riskFlags.length) && !input.acknowledgeRisks) throw new InputError("仍有防呆预警：请核对原因，并明确确认承担例外后再提交。", 409);
-    if (request.status !== "exported") {
+    if (lines.some((line) => line.riskFlags.length) && !input.acknowledgeRisks) {
+      const margin = lines.some(({ riskFlags }) => riskFlags.some(({ code }) => code === "margin"));
+      throw new InputError(`仍有防呆预警${margin ? "（含毛利红线）" : ""}：请核对原因，并明确确认承担例外后再提交。`, 409);
+    }
+    let aliasesLearned = 0;
+    if (mayPersist && request.status !== "exported") {
+      const corrections = aliasCorrections(lines.filter(({ riskFlags }) => !riskFlags.some(({ code }) => code === "evidence"))
+        .map(({ edit, item }) => ({ raw: item.rawSpecText, before: item.matchedSkuId, after: edit.skuId })));
+      if (corrections.length) {
+        await tx.insert(skuAliases).values(corrections).onConflictDoUpdate({ target: skuAliases.rawDescription, set: {
+          standardSkuId: sql`excluded.standard_sku_id`, confirmCount: sql`${skuAliases.confirmCount} + 1`, lastConfirmedAt: sql`now()`,
+        } });
+        aliasesLearned = corrections.length;
+      }
       for (const { edit, product, riskFlags } of lines) await tx.update(quoteItems).set({ quantity: edit.quantity, matchedSkuId: edit.skuId,
         unitPrice: edit.unitPrice, marginRate: marginBps(edit.unitPrice, product.baseCost), riskFlags }).where(eq(quoteItems.id, edit.id));
       await tx.update(quoteRequests).set({ status: input.action === "export" ? "exported" : "reviewed" }).where(eq(quoteRequests.id, request.id));
     }
-    return { title: request.title, lines: lines.map(({ edit, product }) => ({ skuCode: product.skuCode, name: product.name,
+    return { title: request.title, aliasesLearned, persisted: mayPersist, lines: lines.map(({ edit, product }) => ({ skuCode: product.skuCode, name: product.name,
       quantity: edit.quantity, unitPrice: edit.unitPrice, total: edit.quantity * edit.unitPrice })) };
   });
 }

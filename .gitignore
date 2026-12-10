@@ -9,3 +9,19 @@ next-env.d.ts
 *.log
 .tmp-logs/
 _tmp_*
+coverage/
+.nyc_output/
+
+# Local databases, backups, and private test inputs
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite*
+*.dump
+pgdata/
+private-fixtures/
+local-data/
+*.xls
+*.xlsx
+*.pdf

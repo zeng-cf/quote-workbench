@@ -22,6 +22,8 @@
 ├── .env.example
 ├── .gitignore
 ├── README.md
+├── Dockerfile / .dockerignore
+├── .github/workflows/ci.yml
 ├── components.json
 ├── docker-compose.yml
 ├── docs/
@@ -30,9 +32,11 @@
 ├── drizzle/
 │   └── schema.ts
 ├── next.config.ts
-├── package.json
+├── package.json / package-lock.json
+├── eslint.config.mjs
 ├── pnpm-lock.yaml
 ├── pnpm-workspace.yaml
+├── sql/002_sku_aliases.sql / 003_hybrid_retrieval.sql
 ├── postcss.config.mjs
 ├── tsconfig.json
 └── src/
@@ -41,7 +45,8 @@
     │   │   ├── eval/run/route.ts
     │   │   └── quote/
     │   │       ├── parse/route.ts
-    │   │       └── review/route.ts
+    │   │       ├── review/route.ts
+    │   │       └── upload/route.ts
     │   ├── catalog/page.tsx
     │   ├── eval/page.tsx
     │   ├── workbench/page.tsx
@@ -58,60 +63,94 @@
     │       └── button.tsx
     ├── db/
     │   ├── config.ts
-    │   ├── index.ts
+    │   ├── index.ts / migrate.ts
     │   ├── schema.ts
     │   └── seed.ts
     └── lib/
+        ├── aliases.test.ts
+        ├── aliases.ts
         ├── ai.ts
+        ├── closed-rows.ts / closed-rows.test.ts
         ├── contracts.ts
         ├── demo.ts
+        ├── eval-metrics.ts / hybrid-retrieval.ts
         ├── http.ts
+        ├── parse-limits.ts / parse-limits.test.ts
         ├── quote-service.ts
+        ├── retrieval-ranking.ts / retrieval.test.ts
         ├── rules.test.ts
         ├── rules.ts
+        ├── source-spans.ts
+        ├── upload-excel.ts
+        ├── upload-pdf.ts
+        ├── upload-vision.ts
+        ├── uploads.test.ts
         └── ui.ts
 ```
 
-## 本地启动（PowerShell）
+## 容器交付（PowerShell）
 
-需要 Node.js 22+、pnpm 11+ 和 Docker Compose v2。默认 PostgreSQL 使用 `127.0.0.1:55432`，Web 使用 `127.0.0.1:3000`。若已有 PostgreSQL 17，可创建空数据库并设置 `DATABASE_URL`，无需运行 Compose。**不要把 `db:push` 指向生产库。**
+需要可运行 Linux 容器的 Docker Engine 和 Compose v2+。新 Compose 使用 PostgreSQL 14 + pgvector，使用独立数据卷，不会把旧 PostgreSQL 17 数据卷直接挂载到 14。若需要旧数据，应先确认跨版本逻辑导出及恢复兼容性，不要直接复用数据目录。
+
+PostgreSQL 14 按项目兼容要求保留；其[官方支持已于 2026-11-12 结束](https://www.postgresql.org/support/versioning/)。公网或长期生产部署应选择仍有安全维护的 PostgreSQL 主版本，并用同一套迁移和测试验证。
 
 ```powershell
 Set-Location -LiteralPath 'F:\报价询价'
-docker compose up -d --wait
-pnpm install && pnpm db:push && pnpm db:seed && pnpm dev
+Copy-Item .env.example .env.local # 仅首次生成，切勿覆盖已有配置
+# 编辑 .env.local：设置 POSTGRES_PASSWORD，并替换两个数据库 URL 的密码占位符。
+docker compose --env-file .env.local up -d --build
+docker compose --env-file .env.local logs init
 ```
 
-没有 `.env.local` 也能使用 Compose 默认连接和本地规则演示。若需自定义数据库或连接模型，先执行 `Copy-Item .env.example .env.local`，再编辑该文件。`pnpm db:seed` 可重复执行，不覆盖已有询价或评测结果。PowerShell 5.1 不支持 `&&`，请分行执行并检查退出状态。
+打开 [容器工作台](http://127.0.0.1:3001/workbench)。`init` 仅用于演示库，等待数据库就绪后创建表、执行幂等 SQL 和脱敏种子；成功后启动非 root 的 Next.js standalone App。数据库默认端口 `55433`；Web 和 PG 端口仅绑定宿主机回环。小型服务器建议在 CI/构建机生成镜像，只在 2 核 2G 目标机运行服务。
 
-打开 [http://127.0.0.1:3000/workbench](http://127.0.0.1:3000/workbench)。
+## 源码开发与数据库升级
+
+- Node.js 22.13+，首选 `npm ci`，CI 和 Docker 都使用 `package-lock.json`。只起 PG 时运行 `docker compose --env-file .env.local up -d --wait postgres`；也可使用已安装扩展的独立 PostgreSQL 14。宿主机连接使用 `.env.local` 中的 `DATABASE_URL`。
+- **新建演示库**：按顺序执行 `npm run db:push`、`npm run db:migrate`、`npm run db:seed`、`npm run dev`。开发工作台为 [127.0.0.1:3000](http://127.0.0.1:3000/workbench)。只在演示/开发环境使用 `db:push`；若之后再次运行 `db:push`，请随即重跑 SQL 迁移以恢复 Drizzle 不管理的搜索索引。
+- **升级已有演示库**：确认数据库目标和备份，执行 `npm run db:migrate`、`npm run db:seed`，不需要 `db:push`。迁移身份需要创建扩展与索引权限；没有权限时由 DBA 执行 `sql/002_sku_aliases.sql` 和 `sql/003_hybrid_retrieval.sql`。应用账号无需创建扩展权限。混合函数缺失会明确报错；可主动选择纯本地规则。应用不提供数据库密码或连接串回退，生产启动需要显式设置含账号、密码和库名的 `DATABASE_URL`。
 
 1. 点 **填充典型样本 → AI 解析与防呆核验**：应出现 4 条明细、2 份历史参考，断路器缺 CE、变频器防护不足。
 2. 双击单价可修改；例如把接触器改为 `85.00`，可看到毛利预警。SKU 切换会把单价重置为新 SKU 的标准价。
-3. 逐行确认后可保存审校。若保留红色例外，还需勾选知悉预警；无有效匹配 SKU 或缺数量／单价时不能导出。Excel 只含客户版报价字段，不含成本、毛利、原文或审校记录。
-4. 在 **标准产品库** 搜索 20 个 SKU，或在 **解析评测** 对 10 条金标跑批；再运行一次可比较前次耗时。
+3. 逐行确认后可审校。有效口令和当前报价的审校令牌同时存在才会保存结果；访客可在当前会话试审或下载，不能将审校和别名写入全局记录。若保留预警，还需明确确认；毛利只在服务端核验。Excel 只含客户版报价字段，不含成本、毛利、原文或审校记录。
+4. 在 **标准产品库** 搜索 20 个 SKU，或在 **解析评测** 对 10 条金标跑规则基线；模型配置齐全时可输入口令运行两组对比。
 
 ## 数据、规则和评测
 
-- 4 张 PostgreSQL 业务表，由 `src/db/schema.ts` 定义、`drizzle/schema.ts` 统一转出。单价和成本用整数分；毛利和准确率用基点。金额只在 Excel 单元格和显示层作分到元转换。
+- 5 张 PostgreSQL 业务表，由 `src/db/schema.ts` 定义、`drizzle/schema.ts` 统一转出。单价和成本用整数分；毛利和准确率用基点。金额只在 Excel 单元格和显示层作分到元转换。
 - 电压、电流沿用严格额定值；IP 保守比较，浸水/高压喷水认证不推定覆盖普通喷水；认证必须覆盖明确要求。毛利低于 15% 预警，不自动更改人工定价。各项预警都是模拟规则，不替代真实电气选型和合规流程。
 - `POST /api/quote/parse` 保存一份新草稿，返回候选结果和按品类/额定规格重叠召回的历史 Top 2。`POST /api/quote/review` 在事务内复核 SKU、数量、单价及人工确认；`exported` 表示已生成可下载快照，不代表浏览器确认保存成功。此版不含历史草稿浏览、用户账号或多租户。
-- `POST /api/eval/run` 对 10 条人工金标比较 6 个字段，行按原文顺序匹配，认证比集合；缺行和多行都计错，抽取失败计零。总览准确率是各样本字段准确率等权平均；单次平均延迟是样本抽取耗时均值。前后批次模式同时展示，规则模式结果不是 AI 模型评测。
+- 混合模式先查可信来源行的归一化别名。仅未命中的同品类行进入 `pg_trgm` / `tsvector('simple')` 词法检索与 `pgvector` 余弦检索。RRF（K=60）合并两路前 20，每行最多五个候选，随未命中原文进入同一次结构化模型请求，不做第二次精排。候选不是规格证据；服务端仅接纳候选集内、与规则首选同风险层的建议。目录使用 128 维字符 n-gram 哈希向量，无外部嵌入调用。
+- `POST /api/eval/run` 使用现有 10 条脱敏金标和逐行人工指定的标准 SKU。`{"compare":false}` 无口令只跑本地基线；`{"compare":true}` 需有效口令、模型及迁移，运行同批两组。字段与 SKU Top-1 按原文行序评分，缺行、多行和失败计错，认证比集合；两组不使用现场别名。总览对样本等权，耗时包括抽取及各组实际检索/匹配、不含批次排队和目录预载。未跑混合组留空，不同批次会提示，不能把模拟模型结果当作真实提升。
+
+## 文件上传、纠错和升级
+
+1. 工作台选择文件 → **转换为询价原文** → 核对文字 → **AI 解析与防呆核验**。Excel `.xlsx/.xls` 在服务端读取，识别常见表头与合并描述；合并数量不会复制到下行。PDF 只读文本层，不支持扫描型 PDF 或保证多栏阅读顺序。每个文件上限 3 MiB，PDF 最多 25 页，转换文本最多 16,000 字、250 个来源块。
+2. Excel 来源为工作表、行号；PDF 为页码和文本行序；截图区域为视觉模型估算。文本与来源分离，报价行内可展开查看位置；编辑原文会清除定位。原始二进制不会持久化，截图转录不保证无误，须对照原图核对。
+3. 有效审校口令及归属令牌核验通过后，手动切换 SKU 并确认保存（或确认导出）才学习；含否定或歧义的规格不学习，重试同一次审校或只改价不累加。相同归一化描述在混合模式下优先采用别名并跳过该行模型调用。别名保留数量和标点；同批同键 SKU 冲突不学习。
 
 ## 模型接入与安全边界
 
-- 在服务器的 `.env.local` 或部署平台环境变量中设置 `DEMO_PASSCODE` 和 `OPENAI_API_KEY`。只有向 `POST /api/quote/parse` 或 `POST /api/eval/run` 发请求时，携带与服务器口令一致的 `x-demo-passcode` 请求头，才会调用外部模型。普通页面操作、口令缺失或错误、任一配置留空时均使用本地规则演示。
-- 设置 `OPENAI_BASE_URL` 和 `OPENAI_MODEL` 后，通过 Vercel AI SDK `generateObject` 使用兼容 Chat Completions 的 JSON 模式。供应商及模型必须支持 `response_format: json_object`。可用的服务地址见 `.env.example`。
-- 模型仅抽取规格。Zod 校验后，代码核对原文片段、顺序及明确单位的参数证据；仍不能保证识别省略值、范围、否定或漏项。若数据格式不受支持，应补充清晰原文或由人工复核，不应把绿色标签视为完整合规证明。
-- 模型模式会将询价原文发送至配置的服务。对外演示请使用 HTTPS、独立的演示数据库和高强度随机口令。口令只保护模型调用额度，访客仍可写入演示询价和共享评测结果，公网限流由部署层提供。
+- 默认只允许持有效 `DEMO_PASSCODE` 的请求使用外部模型。工作台可填口令，API 客户端使用 `x-demo-passcode`。未配置模型或权限不足时使用本地规则。OpenAI 兼容服务用 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`；DeepSeek 用 `AI_PROVIDER=deepseek`、`DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`（默认 `deepseek-flash`，显式关闭思考模式以减少抽取等待和开销）。供应商与部署的模型须支持 Chat Completions 的 `response_format: json_object` 和流式回复。参考 [DeepSeek JSON Output](https://api-docs.deepseek.com/guides/json_mode/)。
+- `POST /api/quote/parse` 接受 `Accept: application/x-ndjson`，工作台使用 SDK `streamObject`：`streaming` 仅展示骨架，实际闭合且通过 Zod 和原文取证的行以 `verified` 展示。整次流成功才匹配别名/SKU、计算风险、召回历史并持久化；流中断或失败丢弃预览。客户端应等待 `done`；流建立后的错误为 `error` 事件。非流式 JSON 客户端和评测仍使用 `generateObject`。
+- 报价解析每个受信 IP 滑窗限频（60 秒 8 次），超限返回 HTTP `429`、`Retry-After` 和 `retryAfterSeconds`。例如 Nginx 用 `proxy_set_header X-Real-IP $remote_addr;` 覆盖客户端同名头，并设置 `QUOTE_TRUSTED_IP_HEADER=X-Real-IP`。禁止公网直连 Next.js；若 Nginx 前还有 CDN，应先配置可信真实 IP 来源。未配置可信头时所有未知来源共用一个桶。反代须关闭响应缓冲（Nginx `proxy_buffering off;`）。
+- 如需访客试用，明确开启 `DEEPSEEK_GUEST_ENABLED=true`。仅报价解析支持免口令，错误口令不走访客配额，评测和视觉识别仍须授权。每日访客次数及预留 Token 分别由 `DEEPSEEK_GUEST_DAILY_CALLS`、`DEEPSEEK_GUEST_DAILY_TOKENS` 控制；任一不足即改走本地规则，并显示额度提示。预算按 UTF-8 字节和最大输出估算，不是计费统计。IP 桶和额度均在单进程内存中，重启清空、UTC 零点重置访客额度，多实例部署须改用共享计数，另建议在模型平台设置消费上限。
+- 截图转录另设 `VISION_API_KEY`、`VISION_BASE_URL`、`VISION_MODEL`，并使用相同演示口令。模型须支持图片输入和 JSON 对象输出；缺配置或口令时可改为粘贴文字。截图转录后点击报价解析时，文本按同样的口令和访客策略选择本地或外部模型。
+- 校验会回查完整可信来源行，不能截取局部片段绕过否定、多值或区间判断；检测到的字段（包括认证）置为 `null` 并标记人工确认。检测不能替代人工复核。额度耗尽或主动选择纯本地规则时，跳过模型、别名和混合召回。
+- 对外演示请使用 HTTPS、独立数据库和高强度随机口令。访客解析可生成演示草稿，不能持久化审校或污染全局别名。审校令牌只在当前页面持有；生产多实例若需跨实例或重启后继续审校，应配置相同的独立随机 `QUOTE_SESSION_SECRET`，不要复用演示口令。文件转换单进程一次一件；读入限 10 秒、3 MiB。PDF 至多 25 页，Excel 每张表至多 1,000 行和 100 列。反代仍应设置请求时限和速率上限。
 
 ## 验证与依赖来源
 
 ```powershell
-pnpm test
-pnpm typecheck
-pnpm build
-pnpm audit --prod
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+docker compose --env-file .env.local config --quiet
+docker compose --env-file .env.local build
 ```
+
+CI 在 Push／PR 启动隔离的 PostgreSQL 14 + pgvector 服务，连续应用两次迁移并灌入种子，再执行测试、Next.js 构建和 Docker 镜像构建。本机若也要运行数据库集成测试，可将 `QUOTE_TEST_DATABASE_URL`、`QUOTE_HYBRID_TEST_DATABASE_URL` 指向已初始化的测试库（库名必须以 `_test` 结尾）。
 
 使用 [Next.js 15](https://nextjs.org/docs/15/app)、[Vercel AI SDK](https://ai-sdk.dev/)、[Drizzle](https://orm.drizzle.team/docs/get-started/postgresql-new)、[shadcn/ui](https://ui.shadcn.com/docs/components/button)、[TanStack Table](https://tanstack.com/table/v8/docs/framework/react/examples/editable-data) 与 [SheetJS CE](https://docs.sheetjs.com/docs/getting-started/installation/nodejs/)。`xlsx` 使用 SheetJS 官方 CDN 的锁定版本；界面字体 Inter、Noto Sans SC、JetBrains Mono 由应用自托管。

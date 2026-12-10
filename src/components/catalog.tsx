@@ -3,10 +3,10 @@
 import { Boxes, Search, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { categories, type Product } from "@/lib/contracts";
+import { categories, type PublicProduct } from "@/lib/contracts";
 import { marginFloor, money } from "@/lib/rules";
 
-export function Catalog({ products }: { products: Product[] }) {
+export function Catalog({ products }: { products: PublicProduct[] }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [cert, setCert] = useState("");
@@ -23,9 +23,9 @@ export function Catalog({ products }: { products: Product[] }) {
         <div className="flex flex-wrap gap-2"><label className="relative"><Search size={15} className="pointer-events-none absolute top-2.5 left-2.5 text-zinc-500" aria-hidden /><input className="field min-w-44 pl-8" aria-label="搜索产品" placeholder="搜索 SKU、品名或规格" value={query} maxLength={100} onChange={(event) => setQuery(event.target.value)} /></label>
           <select className="field" aria-label="按品类筛选" value={category} onChange={(event) => setCategory(event.target.value)}><option value="">全部品类</option>{categories.map((name) => <option key={name}>{name}</option>)}</select>
           <select className="field" aria-label="按认证筛选" value={cert} onChange={(event) => setCert(event.target.value)}><option value="">全部认证</option>{[...new Set(products.flatMap((product) => product.certifications))].sort().map((name) => <option key={name}>{name}</option>)}</select></div></div>
-      {filtered.length ? <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="可滚动的标准件目录"><table className="grid-table min-w-180"><thead><tr>{["标准 SKU", "品名 / 品类", "额定电压", "额定电流", "防护等级", "资质", "演示成本", "标准价"].map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
+      {filtered.length ? <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="可滚动的标准件目录"><table className="grid-table min-w-180"><thead><tr>{["标准 SKU", "品名 / 品类", "额定电压", "额定电流", "防护等级", "资质", "标准价"].map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
         <tbody>{filtered.map((product) => <tr key={product.id} className="hover:bg-zinc-50"><td className="font-mono font-medium">{product.skuCode}</td><td><span className="block font-medium">{product.name}</span><span className="mt-1 block text-zinc-500">{product.category}</span></td><td className="font-mono">{product.ratedVoltage} V</td><td className="font-mono">{product.ratedCurrent} A</td><td className="font-mono">{product.protectionLevel}</td>
-          <td><div className="flex gap-1">{product.certifications.map((name) => <Badge key={name}>{name}</Badge>)}</div></td><td className="font-mono">{money(product.baseCost)}</td><td className="font-mono">{money(product.standardPrice)}</td></tr>)}</tbody></table></div>
+          <td><div className="flex gap-1">{product.certifications.map((name) => <Badge key={name}>{name}</Badge>)}</div></td><td className="font-mono">{money(product.standardPrice)}</td></tr>)}</tbody></table></div>
         : <p className="border-t border-zinc-200 p-6 text-sm text-zinc-600">{products.length ? "没有符合条件的标准件。" : "标准品未就绪。请检查数据库并导入种子。"}</p>}
     </section>
   </div>;

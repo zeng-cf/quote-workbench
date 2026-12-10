@@ -1,4 +1,4 @@
-import type { ExtractedItem, Product, QuoteLine, RiskFlag } from "./contracts";
+import type { ExtractedItem, Product, PublicProduct, QuoteLine, RiskFlag } from "./contracts";
 
 export const marginFloor = 1500;
 
@@ -30,18 +30,18 @@ function meetsProtection(actual: string, required: string) {
 }
 
 /** 额定电压、电流按询价规格精确匹配；不代替工程师判断可替代性。 */
-export function productRisks(spec: ExtractedItem, product: Product): RiskFlag[] {
+export function productRisks(spec: ExtractedItem, product: PublicProduct): RiskFlag[] {
   const flags: RiskFlag[] = [];
   if (spec.voltage !== null && spec.voltage !== product.ratedVoltage) flags.push({ code: "voltage", message: `[电压不符] 要求 ${spec.voltage} V，型号为 ${product.ratedVoltage} V。` });
   if (spec.current !== null && spec.current !== product.ratedCurrent) flags.push({ code: "current", message: `[电流不符] 要求 ${spec.current} A，型号为 ${product.ratedCurrent} A。` });
   if (spec.protection && !meetsProtection(product.protectionLevel, spec.protection)) flags.push({ code: "protection", message: `[防护不足] 要求 ${spec.protection}，型号为 ${product.protectionLevel}。` });
-  const missing = spec.certifications.filter((cert) => !product.certifications.includes(cert));
+  const missing = (spec.certifications ?? []).filter((cert) => !product.certifications.includes(cert));
   if (missing.length) flags.push({ code: "certification", message: `[认证缺失] 要求 ${missing.join("、")}，型号仅有 ${product.certifications.join("、") || "无"}。` });
   return flags;
 }
 
 /** 只推荐同品类；优先满足硬约束，次选同电压/近电流，最后用 SKU 稳定排序。 */
-export function candidates(spec: ExtractedItem, catalog: Product[]) {
+export function candidates<CatalogProduct extends PublicProduct>(spec: ExtractedItem, catalog: CatalogProduct[]) {
   return catalog.filter((product) => product.category === spec.category)
     .map((product) => ({ product, count: productRisks(spec, product).length }))
     .sort((left, right) => left.count - right.count ||
@@ -52,13 +52,19 @@ export function candidates(spec: ExtractedItem, catalog: Product[]) {
 }
 
 /** 客户端预览、服务端落库和导出都走同一套确定性审校规则。 */
-export function audit(line: QuoteLine, product?: Product): RiskFlag[] {
+export function auditPublic(line: QuoteLine, product?: PublicProduct): RiskFlag[] {
   const flags: RiskFlag[] = [];
+  if (line.spec.needsConfirmation?.length) flags.push({ code: "evidence", fields: line.spec.needsConfirmation, message: "[待确认] 原文含否定或歧义；相关字段未自动采纳。" });
   const absent = [!line.spec.category && "品类", line.spec.voltage === null && "额定电压", line.spec.current === null && "额定电流", line.quantity === null && "数量", line.unitPrice === null && "单价"].filter(Boolean);
   if (absent.length) flags.push({ code: "missing", message: `[待确认] 缺少${absent.join("、")}。` });
   if (!product || product.category !== line.spec.category) return [...flags, { code: "unmatched", message: "[未匹配] 未选中同品类有效 SKU。" }];
   flags.push(...productRisks(line.spec, product));
-  if (line.unitPrice !== null && (line.unitPrice === 0 || (line.unitPrice - product.baseCost) * 10_000 < line.unitPrice * marginFloor)) {
+  return flags;
+}
+
+export function audit(line: QuoteLine, product?: Product): RiskFlag[] {
+  const flags = auditPublic(line, product);
+  if (product && product.category === line.spec.category && line.unitPrice !== null && (line.unitPrice === 0 || (line.unitPrice - product.baseCost) * 10_000 < line.unitPrice * marginFloor)) {
     flags.push({ code: "margin", message: "[毛利预警] 单价为零，或毛利率低于 15% 红线。" });
   }
   return flags;
@@ -81,7 +87,7 @@ export function similarity(left: ExtractedItem[], right: ExtractedItem[]) {
 export function fieldAccuracy(expected: ExtractedItem[], actual: ExtractedItem[]) {
   let correct = 0;
   const fieldCount = 6 * Math.max(expected.length, actual.length);
-  const certKey = (values: string[]) => [...new Set(values)].sort().join("|");
+  const certKey = (values: string[] | null) => values === null ? null : [...new Set(values)].sort().join("|");
   for (const [index, gold] of expected.entries()) {
     const found = actual[index];
     if (!found) continue;

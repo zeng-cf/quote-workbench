@@ -1,18 +1,46 @@
+name: quote-workbench
+
 services:
   postgres:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:0.8.2-pg14-bookworm
+    mem_limit: 640m
     environment:
-      POSTGRES_DB: quote_workbench
-      POSTGRES_USER: quote_demo
-      POSTGRES_PASSWORD: quote_demo_local
+      POSTGRES_DB: ${POSTGRES_DB:-quote_workbench}
+      POSTGRES_USER: ${POSTGRES_USER:-quote_demo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the Compose env file}
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "work_mem=4MB", "-c", "max_connections=30"]
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-55433}:5432"
     volumes:
-      - quote_pgdata:/var/lib/postgresql/data
+      - quote_pg14_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U quote_demo -d quote_workbench"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 3s
       timeout: 3s
       retries: 15
+  init:
+    build:
+      context: .
+      target: tooling
+    environment:
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:?Set COMPOSE_DATABASE_URL using the postgres service host}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "-ec", "npm run db:push && npm run db:migrate && npm run db:seed"]
+    restart: "no"
+  app:
+    build: .
+    mem_limit: 768m
+    env_file:
+      - ${QUOTE_ENV_FILE:-.env.local}
+    environment:
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:?Set COMPOSE_DATABASE_URL using the postgres service host}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${APP_HOST_PORT:-3001}:3000"
+    restart: unless-stopped
 volumes:
-  quote_pgdata:
+  quote_pg14_data:

@@ -43,6 +43,11 @@ const benchmarks: [string, string, Gold[]][] = [
   ["表头与下方明细", "规格还需要确认，先统计如下\n隔离开关 400 V / 63 A IP65 CE x3", [["隔离开关",400,63,"IP65",["CE"],3]]],
 ];
 
+const goldSkuCodes = [
+  ["CB-032", "CT-025", "VF-010", "RL-005"], ["PS-250"], ["IS-040"], ["FU-010", "FU-032"],
+  ["RL-010"], ["CT-009"], ["VF-006"], ["CB-016"], ["SP-020"], ["IS-063"],
+];
+
 const histories = [
   { id: "00000000-0000-4000-8000-000000000001", title: "小型配电柜辅料包", date: "2025-11-18", details: [["CB-032", 10, 10200], ["CT-025", 6, 13200], ["RL-005", 16, 2900]] },
   { id: "00000000-0000-4000-8000-000000000002", title: "输送线驱动控制备件", date: "2025-12-03", details: [["VF-010", 4, 81000], ["CT-025", 8, 13000], ["RL-005", 10, 2800]] },
@@ -64,14 +69,19 @@ async function seed() {
         await tx.insert(quoteItems).values(history.details.map(([code, quantity, unitPrice], position) => {
           const product = byCode.get(`DEMO-${code}`);
           if (!product) throw new Error(`缺少历史 SKU：${code}`);
-          const spec: ExtractedItem = { raw: product.name, category: product.category, voltage: product.ratedVoltage, current: product.ratedCurrent, protection: product.protectionLevel, certifications: product.certifications, quantity };
+          const spec = { raw: product.name, category: product.category, voltage: product.ratedVoltage, current: product.ratedCurrent, protection: product.protectionLevel, certifications: product.certifications, quantity } satisfies ExtractedItem;
           return { requestId: history.id, position, rawSpecText: spec.raw, parsedCategory: spec.category, parsedVoltage: spec.voltage, parsedCurrent: spec.current, protectionLevel: spec.protection, certifications: spec.certifications, quantity, matchedSkuId: product.id, unitPrice, marginRate: marginBps(unitPrice, product.baseCost), riskFlags: audit({ id: "", spec, skuId: product.id, quantity, unitPrice }, product) };
         })).onConflictDoNothing();
       }
-      for (const [sampleName, rawMessyInput, gold] of benchmarks) {
+      for (const [position, [sampleName, rawMessyInput, gold]] of benchmarks.entries()) {
         const expectedItems = gold.map(([category, voltage, current, protection, certifications, quantity]) => itemSchema.parse({ raw: category, category, voltage, current, protection, certifications, quantity }));
-        const inserted = await tx.insert(evalBenchmarks).values({ sampleName, rawMessyInput, expectedItems }).onConflictDoNothing().returning();
-        if (!inserted.length) await tx.update(evalBenchmarks).set({ rawMessyInput, expectedItems }).where(and(eq(evalBenchmarks.sampleName, sampleName), isNull(evalBenchmarks.lastRunAt)));
+        const expectedSkuCodes = goldSkuCodes[position].map((code) => `DEMO-${code}`);
+        const inserted = await tx.insert(evalBenchmarks).values({ sampleName, rawMessyInput, expectedItems, expectedSkuCodes }).onConflictDoNothing().returning();
+        if (!inserted.length) {
+          await tx.update(evalBenchmarks).set({ rawMessyInput, expectedItems }).where(and(eq(evalBenchmarks.sampleName, sampleName), isNull(evalBenchmarks.lastRunAt), isNull(evalBenchmarks.baselineResult)));
+          await tx.update(evalBenchmarks).set({ expectedSkuCodes }).where(and(eq(evalBenchmarks.sampleName, sampleName), isNull(evalBenchmarks.expectedSkuCodes),
+            eq(evalBenchmarks.rawMessyInput, rawMessyInput)));
+        }
       }
     });
     console.log("演示数据已就绪：20 个 SKU / 3 份历史报价 / 10 条金标。");

@@ -15,31 +15,50 @@ export const itemSchema = z.object({
   voltage: z.number().int().min(1).max(100_000).nullable(),
   current: z.number().min(0.001).max(100_000).multipleOf(0.001).nullable(),
   protection: z.string().regex(/^IP[0-6X][0-9X]$/).nullable(),
-  certifications: z.array(certificationSchema).max(12),
+  certifications: z.array(certificationSchema).max(12).nullable(),
   quantity: quantitySchema.nullable(),
 }).strict();
 export const extractionSchema = z.object({ items: z.array(itemSchema).max(50) }).strict();
-export type ExtractedItem = z.infer<typeof itemSchema>;
+export type EvidenceField = "category" | "voltage" | "current" | "protection" | "certifications" | "quantity";
+export type ExtractedItem = z.infer<typeof itemSchema> & { needsConfirmation?: EvidenceField[] };
 
-export const parseSchema = z.object({ text: z.string().trim().min(1).max(16_000), title: z.string().trim().min(1).max(100) }).strict();
+export const uploadKinds = ["xlsx", "xls", "pdf", "png", "jpg", "jpeg", "webp"] as const;
+export const maxUploadBytes = 3 * 1024 * 1024;
+export const maxSourceBlocks = 250;
+export const maxQuoteText = 16_000;
+export const sourceLabelSchema = z.string().trim().min(1).max(120).regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const sourceSpanSchema = z.object({ start: z.number().int().min(0), end: z.number().int().positive(), label: sourceLabelSchema }).strict();
+export type SourceSpan = z.infer<typeof sourceSpanSchema>;
+export type UploadResult = { text: string; sources: SourceSpan[] };
+
+/** 来源标签不进入模型或别名键；区间必须与文本逐块对齐且不能重叠。 */
+export const parseSchema = z.object({
+  text: z.string().trim().min(1).max(maxQuoteText), title: z.string().trim().min(1).max(100),
+  sources: z.array(sourceSpanSchema).max(maxSourceBlocks).optional(),
+  engine: z.enum(["auto", "local"]).optional(),
+}).strict().refine(({ text, sources }) => !sources || sources.every((span, index) =>
+  span.start === (index ? sources[index - 1].end + 1 : 0) && span.end > span.start && span.end <= text.length &&
+  (index === sources.length - 1 ? span.end === text.length : text[span.end] === "\n")), { path: ["sources"], message: "来源区间与原文不一致。" });
 export const editSchema = z.object({ id: z.string().uuid(), skuId: z.string().uuid(), quantity: quantitySchema, unitPrice: priceSchema }).strict();
 export const reviewSchema = z.object({
-  requestId: z.string().uuid(), action: z.enum(["review", "export"]), confirmed: z.literal(true), acknowledgeRisks: z.boolean(),
+  requestId: z.string().uuid(), reviewToken: z.string().regex(/^[a-f0-9]{64}$/), action: z.enum(["review", "export"]), confirmed: z.literal(true), acknowledgeRisks: z.boolean(),
   lines: z.array(editSchema).min(1).max(50),
 }).strict();
-export const evalInputSchema = z.object({}).strict();
+export const evalInputSchema = z.object({ compare: z.boolean().default(false) }).strict();
 
-export type Product = {
+export type PublicProduct = {
   id: string; skuCode: string; name: string; category: Category; ratedVoltage: number;
-  ratedCurrent: number; protectionLevel: string; certifications: Certification[]; baseCost: number; standardPrice: number;
+  ratedCurrent: number; protectionLevel: string; certifications: Certification[]; standardPrice: number;
 };
-export type RiskFlag = { code: "missing" | "unmatched" | "voltage" | "current" | "protection" | "certification" | "margin"; message: string };
-export type QuoteLine = { id: string; spec: ExtractedItem; skuId: string | null; quantity: number | null; unitPrice: number | null };
+export type Product = PublicProduct & { baseCost: number };
+export type RiskFlag = { code: "evidence" | "missing" | "unmatched" | "voltage" | "current" | "protection" | "certification" | "margin"; message: string; fields?: EvidenceField[] };
+export type QuoteLine = { id: string; spec: ExtractedItem; skuId: string | null; quantity: number | null; unitPrice: number | null; sources?: string[]; matched_by?: "alias_flywheel"; candidateSkuIds?: string[] };
 export type HistoryQuote = { id: string; title: string; similarity: number; total: number; details: { skuCode: string; quantity: number; unitPrice: number }[] };
-export type ParseResult = { requestId: string; title: string; mode: string; lines: (QuoteLine & { riskFlags: RiskFlag[] })[]; history: HistoryQuote[] };
+export type ParseResult = { requestId: string; reviewToken: string; title: string; mode: string; notice?: string; lines: (QuoteLine & { riskFlags: RiskFlag[] })[]; history: HistoryQuote[] };
+export type ParseProgress = { type: "row"; index: number } & ({ status: "streaming" } | { status: "verified"; spec: ExtractedItem });
+export type ParseEvent = ParseProgress | { type: "start"; notice?: string } | { type: "done"; result: ParseResult } | { type: "error"; message: string };
+export const quoteStreamType = "application/x-ndjson";
 export type ExportResult = { title: string; lines: { skuCode: string; name: string; quantity: number; unitPrice: number; total: number }[] };
-export type Benchmark = {
-  id: string; sampleName: string; rawMessyInput: string; expectedCount: number; lastRunAccuracy: number | null;
-  latencyMs: number | null; previousLatencyMs: number | null; lastRunMode: string | null;
-  previousRunMode: string | null; lastRunError: string | null; lastRunAt: string | null;
-};
+export type ReviewResult = ExportResult & { aliasesLearned: number; persisted: boolean };
+export type EvalMeasurement = { batchId: string; completedAt: string; mode: string; fieldAccuracy: number; skuAccuracy: number; latencyMs: number; failed: boolean };
+export type Benchmark = { id: string; sampleName: string; rawMessyInput: string; expectedCount: number; baseline: EvalMeasurement | null; hybrid: EvalMeasurement | null };

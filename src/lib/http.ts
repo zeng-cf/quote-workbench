@@ -4,12 +4,17 @@ export class InputError extends Error {
   constructor(message: string, public readonly status = 400) { super(message); }
 }
 
-/** 对 JSON 请求设置类型、来源和体积边界，并在读取时限制实际字节数。 */
-export async function readJson<Output>(request: Request, schema: z.ZodType<Output>): Promise<Output> {
+/** 写入和上传只接受同源浏览器请求，保留无 Origin 的命令行客户端。 */
+export function assertSameOrigin(request: Request) {
   const origin = request.headers.get("origin");
   const internalUrl = new URL(request.url);
   const host = request.headers.get("host") || internalUrl.host;
   if (origin && origin !== `${internalUrl.protocol}//${host}`) throw new InputError("只接受工作台同源请求。", 403);
+}
+
+/** 对 JSON 请求设置类型、来源和体积边界，并在读取时限制实际字节数。 */
+export async function readJson<Output>(request: Request, schema: z.ZodType<Output>): Promise<Output> {
+  assertSameOrigin(request);
   if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") throw new InputError("请求必须是 JSON。", 415);
   const limit = 128 * 1024;
   if (Number(request.headers.get("content-length")) > limit) throw new InputError("请求过大。", 413);
@@ -40,4 +45,17 @@ export function errorResponse(error: unknown) {
   if (error instanceof InputError) return Response.json({ error: error.message }, { status: error.status });
   console.error("QuoteWorkbench request failed:", error instanceof Error ? error.name : "unknown");
   return Response.json({ error: "服务暂不可用，请检查 PostgreSQL 和初始化状态后重试。" }, { status: 500 });
+}
+
+export function diagnosticCategory(error: unknown) {
+  if (error instanceof InputError) return `input_${error.status}`;
+  if (error instanceof z.ZodError) return "validation";
+  if (!(error instanceof Error)) return "unknown";
+  const cause = error.cause as { code?: unknown } | undefined;
+  const code = cause?.code ?? (error as Error & { code?: unknown }).code;
+  if (typeof code === "string" && /^[0-9][0-9A-Z]{4}$/.test(code)) return `postgres_${code}`;
+  if (["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "CONNECT_TIMEOUT"].includes(String(code))) return "connection";
+  if (["AbortError", "TimeoutError"].includes(error.name)) return "cancelled_or_timeout";
+  if (error.name.startsWith("AI_")) return "model";
+  return "internal";
 }
