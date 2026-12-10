@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.env*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+
+# 本地构建与调试残留
+*.log
+.tmp-logs/
+_tmp_*

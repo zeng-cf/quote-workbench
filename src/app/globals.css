@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: "Inter", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans SC", monospace;
+}
+
+@layer base {
+  body { @apply bg-zinc-50 font-sans text-zinc-950 antialiased; }
+  a, button, input, select, textarea, summary { @apply focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-800; }
+  button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
+}
+
+@layer components {
+  .panel { @apply rounded-xl border border-zinc-200 bg-white; }
+  .field { @apply min-h-9 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-500 disabled:bg-zinc-50; }
+  .eyebrow { @apply text-[11px] font-semibold tracking-[.15em] text-zinc-500 uppercase; }
+  .grid-table { @apply w-full border-collapse text-left text-xs; }
+  .grid-table thead { @apply border-y border-zinc-200 bg-zinc-50 text-zinc-600; }
+  .grid-table th { @apply px-3 py-3 font-medium; }
+  .grid-table td { @apply border-b border-zinc-200 px-3 py-3 align-middle; }
+}
