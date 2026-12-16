@@ -10,10 +10,21 @@
     <td width="50%"><img src="docs/images/02-warnings.png" alt="防呆预警与行内改价"><br><sub>接触器行内改价 85.00 → 毛利 3.53%，第 3 条预警亮起，合计同步重算</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/03-catalog.png" alt="标准产品库"><br><sub>标准产品库：20 个脱敏 SKU、额定参数与资质标签，可按品类和认证筛选</sub></td>
-    <td><img src="docs/images/04-eval.png" alt="解析评测看板"><br><sub>解析评测：10 条金标跑批，字段准确率与前后批次耗时对比</sub></td>
+    <td><img src="docs/images/03-catalog.png" alt="标准产品库"><br><sub>标准产品库：原版截图，展示 20 个虚构 SKU、额定参数与资质标签，可按品类和认证筛选</sub></td>
+    <td><img src="docs/images/04-eval.png" alt="解析评测看板"><br><sub>规则 vs 模型评测：34 条金标，逐样本核对错选与追问</sub></td>
   </tr>
 </table>
+
+## 规则 vs 模型评测
+
+先看 [一页报告](docs/eval-report.md) 和 [63 A 断路器改版错选复盘](docs/case-study.md)。原 20 个 SKU 没有同品类同电流近邻；新增 8 个虚构异电压版本后，每组有改版、规格未定、清晰对照各一条。原 10 条期望值未变。34 条金标中，8 条应追问，26 条有目标 SKU。
+
+1. 在隔离评测库运行 `npm run db:migrate`、`npm run db:seed`，打开 `/eval`。只跑基线无需外部配置。对照需配置服务端模型和演示口令，两个组均不使用现场别名。跑新批次前先保存旧批结果，当前表仅保存各臂最近一次测量。
+2. 展开每行核对输入、选型、金标与召回。外部臂在电压、电流、品类缺失或关键规格歧义时应给出中文问题，留空 SKU 与价格；工作台可回查原文、手选型号或标记已确认。标记不会自动补价格，导出前仍需人工补齐。
+3. 新命中率仅在有目标 SKU 的样本上按样本等权；错选率按选出的 SKU 逐行计，含应问仍选。主动确认率分母为应问样本，误确认率分母为有目标样本。原有字段、SKU Top-1 和延迟保留，旧 SKU 口径对无目标样本不计命中。无分母或无数据时显示「—」。
+4. 同批逐样本归因：只有一方对即该方胜，双对记平（两边都正确追问时标为「都应确认」），双错保留。规则固定不主动追问。模型独立贡献按「规则错、混合臂对」计数，排除跨批、模拟、校验拦截和降级；包含检索差异，不能单独归因于语言模型。
+
+本地实跑规则命中 18/26，错选 16/38，主动确认 0/8，误确认 0/26。外部模型尚未实跑，不能据此断言模型减少了错选。第 4 张图是用本地实跑数据和构建样式渲染的看板，非生产截图。
 
 ## 目录结构
 
@@ -34,7 +45,7 @@
 ├── next.config.ts
 ├── package.json / package-lock.json
 ├── eslint.config.mjs
-├── sql/002_sku_aliases.sql / 003_hybrid_retrieval.sql
+├── sql/002_sku_aliases.sql / 003_hybrid_retrieval.sql / 004_confirmation_gold.sql
 ├── postcss.config.mjs
 ├── tsconfig.json
 └── src/
@@ -88,7 +99,7 @@
 
 ## 容器交付（PowerShell）
 
-> **本机验证状态（2026-12-16 记录）**：当前 Windows 本机未安装 Docker Engine / Compose，也未安装 PostgreSQL 客户端（`psql` 不可用、无 WSL 发行版）；下列容器编排、PG 初始化与 Web 端口服务**均未在本机实跑验证**，http://127.0.0.1:3000 未在本机启动确认。本机仅通过 `npm run typecheck`（`tsc --noEmit`）；测试、Next.js 构建与 Docker 镜像构建只在 CI（隔离 PostgreSQL 14 + pgvector 容器）中执行。本节命令是环境前置说明，不代表本机已部署或镜像已构建成功。
+> **本机验证状态（2026-12-16）**：Windows 本地通过类型检查、lint、28 项测试和 Next.js 构建；没有可用的 PostgreSQL / Docker，2 项数据库测试跳过，迁移、seed 和容器验证以对应提交的 GitHub Actions 为准。
 
 需要可运行 Linux 容器的 Docker Engine 和 Compose v2+。新 Compose 使用 PostgreSQL 14 + pgvector，使用独立数据卷，不会把旧 PostgreSQL 17 数据卷直接挂载到 14。若需要旧数据，应先确认跨版本逻辑导出及恢复兼容性，不要直接复用数据目录。
 
@@ -108,12 +119,12 @@ docker compose --env-file .env.local logs init
 
 - Node.js 22.13+，首选 `npm ci`，CI 和 Docker 都使用 `package-lock.json`。只起 PG 时运行 `docker compose --env-file .env.local up -d --wait postgres`；也可使用已安装扩展的独立 PostgreSQL 14。宿主机连接使用 `.env.local` 中的 `DATABASE_URL`。
 - **新建演示库**：按顺序执行 `npm run db:push`、`npm run db:migrate`、`npm run db:seed`、`npm run dev`。开发工作台为 [127.0.0.1:3000](http://127.0.0.1:3000/workbench)。只在演示/开发环境使用 `db:push`；若之后再次运行 `db:push`，请随即重跑 SQL 迁移以恢复 Drizzle 不管理的搜索索引。
-- **升级已有演示库**：确认数据库目标和备份，执行 `npm run db:migrate`、`npm run db:seed`，不需要 `db:push`。迁移身份需要创建扩展与索引权限；没有权限时由 DBA 执行 `sql/002_sku_aliases.sql` 和 `sql/003_hybrid_retrieval.sql`。应用账号无需创建扩展权限。混合函数缺失会明确报错；可主动选择纯本地规则。应用不提供数据库密码或连接串回退，生产启动需要显式设置含账号、密码和库名的 `DATABASE_URL`。
+- **升级已有演示库**：确认数据库目标和备份，执行 `npm run db:migrate`、`npm run db:seed`，不需要 `db:push`。迁移身份需要创建扩展与索引权限；没有权限时由 DBA 执行 `sql/002_sku_aliases.sql`、`sql/003_hybrid_retrieval.sql` 和 `sql/004_confirmation_gold.sql`。应用账号无需创建扩展权限。混合函数缺失会明确报错；可主动选择纯本地规则。应用不提供数据库密码或连接串回退，生产启动需要显式设置含账号、密码和库名的 `DATABASE_URL`。
 
 1. 点 **填充典型样本 → AI 解析与防呆核验**：应出现 4 条明细、2 份历史参考，断路器缺 CE、变频器防护不足。
 2. 双击单价可修改；例如把接触器改为 `85.00`，可看到毛利预警。SKU 切换会把单价重置为新 SKU 的标准价。
 3. 逐行确认后可审校。有效口令和当前报价的审校令牌同时存在才会保存结果；访客可在当前会话试审或下载，不能将审校和别名写入全局记录。若保留预警，还需明确确认；毛利只在服务端核验。Excel 只含客户版报价字段，不含成本、毛利、原文或审校记录。
-4. 在 **标准产品库** 搜索 20 个 SKU，或在 **解析评测** 对 10 条金标跑规则基线；模型配置齐全时可输入口令运行两组对比。
+4. 在 **标准产品库** 搜索 28 个 SKU，或在 **解析评测** 对 34 条金标跑规则基线；模型配置齐全时可输入口令运行两组对比。
 
 ## 数据、规则和评测
 
@@ -121,7 +132,7 @@ docker compose --env-file .env.local logs init
 - 电压、电流沿用严格额定值；IP 保守比较，浸水/高压喷水认证不推定覆盖普通喷水；认证必须覆盖明确要求。毛利低于 15% 预警，不自动更改人工定价。各项预警都是模拟规则，不替代真实电气选型和合规流程。
 - `POST /api/quote/parse` 保存一份新草稿，返回候选结果和按品类/额定规格重叠召回的历史 Top 2。`POST /api/quote/review` 在事务内复核 SKU、数量、单价及人工确认；`exported` 表示已生成可下载快照，不代表浏览器确认保存成功。此版不含历史草稿浏览、用户账号或多租户。
 - 混合模式先查可信来源行的归一化别名。仅未命中的同品类行进入 `pg_trgm` / `tsvector('simple')` 词法检索与 `pgvector` 余弦检索。RRF（K=60）合并两路前 20，每行最多五个候选，随未命中原文进入同一次结构化模型请求，不做第二次精排。候选不是规格证据；服务端仅接纳候选集内、与规则首选同风险层的建议。目录使用 128 维字符 n-gram 哈希向量，无外部嵌入调用。
-- `POST /api/eval/run` 使用现有 10 条脱敏金标和逐行人工指定的标准 SKU。`{"compare":false}` 无口令只跑本地基线；`{"compare":true}` 需有效口令、模型及迁移，运行同批两组。字段与 SKU Top-1 按原文行序评分，缺行、多行和失败计错，认证比集合；两组不使用现场别名。总览对样本等权，耗时包括抽取及各组实际检索/匹配、不含批次排队和目录预载。未跑混合组留空，不同批次会提示，不能把模拟模型结果当作真实提升。
+- `POST /api/eval/run` 使用 34 条虚构金标及人工指定的标准 SKU 或待确认期望。`{"compare":false}` 无口令只跑本地基线；`{"compare":true}` 需有效口令、模型及迁移，运行同批两组。字段与 SKU Top-1 按原文行序评分，缺行、多行和失败计错，认证比集合；两组不使用现场别名。总览对样本等权，耗时包括抽取及各组实际检索/匹配、不含批次排队和目录预载。未跑混合组留空，不同批次会提示，不能把模拟模型结果当作真实提升。
 
 ## 文件上传、纠错和升级
 
@@ -151,7 +162,7 @@ docker compose --env-file .env.local config --quiet
 docker compose --env-file .env.local build
 ```
 
-本机无 Docker 时，`docker compose config/build` 无法执行，不代表镜像构建失败；`npm run lint / test / build` 需要 Node 22 及可用的数据库环境。2026-12-16 在本机仅实跑 `npm run typecheck`，其余命令未在本机验证。
+本机无 Docker 时，请在 CI 的 PostgreSQL 14 + pgvector 环境验证数据库集成与容器构建。
 
 CI 在 Push／PR 启动隔离的 PostgreSQL 14 + pgvector 服务，连续应用两次迁移并灌入种子，再执行测试、Next.js 构建和 Docker 镜像构建。本机若也要运行数据库集成测试，可将 `QUOTE_TEST_DATABASE_URL`、`QUOTE_HYBRID_TEST_DATABASE_URL` 指向已初始化的测试库（库名必须以 `_test` 结尾）。
 
