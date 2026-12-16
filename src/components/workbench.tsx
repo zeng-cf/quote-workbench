@@ -5,7 +5,7 @@ import { AlertCircle, ArrowRight, Check, ChevronDown, Download, FileText, Histor
 import { useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { editSchema, maxQuoteText, maxUploadBytes, parseSchema, quantitySchema, uploadKinds, type ExportResult, type ParseProgress, type ParseResult, type PublicProduct, type QuoteLine, type ReviewResult, type SourceSpan, type UploadResult } from "@/lib/contracts";
+import { fieldLabels, editSchema, maxQuoteText, maxUploadBytes, parseSchema, quantitySchema, uploadKinds, type ExportResult, type ParseProgress, type ParseResult, type PublicProduct, type QuoteLine, type ReviewResult, type SourceSpan, type UploadResult } from "@/lib/contracts";
 import { demoText } from "@/lib/demo";
 import { auditPublic, candidates, money, parseCents } from "@/lib/rules";
 import { postJson, postQuoteStream } from "@/lib/ui";
@@ -100,7 +100,7 @@ export function Workbench({ catalog, mode }: { catalog: PublicProduct[]; mode: s
     if (fileInput.current) fileInput.current.value = "";
     setFile(null);
   }
-  function updateLine(id: string, patch: Partial<Pick<QuoteLine, "skuId" | "unitPrice" | "quantity">>) {
+  function updateLine(id: string, patch: Partial<Pick<QuoteLine, "skuId" | "unitPrice" | "quantity" | "needsConfirmation">>) {
     setLines((current) => current.map((line) => line.id === id ? { ...line, ...patch, matched_by: "skuId" in patch && patch.skuId !== line.skuId ? undefined : line.matched_by } : line));
     setError(""); invalidateApproval();
   }
@@ -170,13 +170,20 @@ export function Workbench({ catalog, mode }: { catalog: PublicProduct[]; mode: s
     } }),
     column.accessor("skuId", { header: "匹配标准 SKU", cell: ({ row }) => {
       const line = row.original;
-      const options = candidates(line.spec, catalog);
+      const options = line.spec.category ? candidates(line.spec, catalog) : catalog;
       const byId = new Map(options.map((product) => [product.id, product]));
       const quick = (line.candidateSkuIds ?? []).flatMap((id) => byId.get(id) ?? []);
       const quickIds = new Set(quick.map(({ id }) => id));
       const renderOption = (product: PublicProduct) => <option key={product.id} value={product.id}>{product.skuCode} · {product.ratedVoltage}V/{product.ratedCurrent}A</option>;
-      return <div><select aria-label={`第 ${row.index + 1} 行匹配标准 SKU`} className="field w-full min-w-27 px-1.5 font-mono text-[10px]" value={line.skuId ?? ""} disabled={locked}
-        onChange={(event) => updateLine(line.id, { skuId: event.target.value || null, unitPrice: products.get(event.target.value)?.standardPrice ?? null })}>
+      return <div>
+        {line.confirmationQuestion && (line.needsConfirmation ? <div className="mb-2 min-w-40 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs leading-5 text-amber-950">
+          <Badge variant="warning">待确认</Badge> {line.missingFields?.map((field) => fieldLabels[field]).join("、")}
+          <p className="my-1 whitespace-normal">{line.confirmationQuestion}</p>
+          <button type="button" className="font-medium underline underline-offset-2" disabled={locked}
+            onClick={() => updateLine(line.id, { needsConfirmation: false })}>标记已确认</button>
+        </div> : <Badge className="mb-1" variant="success">已人工确认</Badge>)}
+        <select aria-label={`第 ${row.index + 1} 行匹配标准 SKU`} className="field w-full min-w-27 px-1.5 font-mono text-[10px]" value={line.skuId ?? ""} disabled={locked}
+        onChange={(event) => updateLine(line.id, { needsConfirmation: !event.target.value && !!line.confirmationQuestion, skuId: event.target.value || null, unitPrice: products.get(event.target.value)?.standardPrice ?? null })}>
         <option value="">{options.length ? "请选择" : "暂无匹配"}</option>
         {!!quick.length && <optgroup label="混合召回 · Top 5">{quick.map(renderOption)}</optgroup>}
         {options.filter(({ id }) => !quickIds.has(id)).map(renderOption)}
@@ -186,6 +193,7 @@ export function Workbench({ catalog, mode }: { catalog: PublicProduct[]; mode: s
       onChange={(event) => { const quantity = quantitySchema.safeParse(event.target.valueAsNumber); updateLine(row.original.id, { quantity: quantity.success ? quantity.data : null }); }} /> }),
     column.accessor("unitPrice", { header: "单价", cell: ({ row }) => {
       const line = row.original;
+      if (line.needsConfirmation) return <span className="text-zinc-500">暂不报价</span>;
       return <PriceCell line={line} index={row.index + 1} locked={locked} onStart={invalidateApproval} onError={setError} onChange={(unitPrice) => updateLine(line.id, { unitPrice })} />;
     } }),
     column.display({ id: "status", header: "防呆状态", cell: ({ row }) => {

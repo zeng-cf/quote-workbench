@@ -1,4 +1,5 @@
 import { extractSpecs, extractStreaming, extractionMode, inquiryRows, modelConfig, type MatchContext } from "./ai";
+import { decide, direct } from "./confirmation";
 import { aliasProduct } from "./aliases";
 import type { ExtractedItem, ParseProgress, Product } from "./contracts";
 import { diagnosticCategory, InputError } from "./http";
@@ -15,7 +16,7 @@ export async function matchQuoteSpecs(text: string, products: Product[], options
   });
   if (!options.external || !modelConfig()) {
     return { mode: extractionMode(), notice: options.external ? "外部模型未配置，已使用纯本地规则。" : undefined,
-      matches: (await local()).map((spec) => ({ spec, ...shortlistSku(spec, products), alias: false })) };
+      matches: (await local()).map((spec) => ({ spec, decision: direct(options.external ? "fallback" : "baseline"), recalled: [], ...shortlistSku(spec, products), alias: false })) };
   }
 
   if (rows.length > 50) throw new InputError("询价最多支持 50 个来源行，请拆分后重试。", 422);
@@ -53,13 +54,15 @@ export async function matchQuoteSpecs(text: string, products: Product[], options
   let missIndex = 0;
   const matches = probes.flatMap((probe, index) => {
     const product = hits[index];
-    if (product) return [{ spec: probe, product, candidateSkuIds: [] as string[], alias: true }];
+    if (product) return [{ spec: probe, decision: direct("alias"), recalled: [], product, candidateSkuIds: [] as string[], alias: true }];
     const ids = ranked.get(missIndex++);
     const item = byRaw.get(probe.raw)?.shift();
     if (!item && !localByRaw.has(probe.raw)) return [];
-    const { suggestedSkuCode, ...spec } = item ?? { ...probe, suggestedSkuCode: undefined };
+    const { suggestedSkuCode, decision = decide(probe), ...spec } = item ?? { ...probe, suggestedSkuCode: undefined, decision: undefined };
+    const recalled = matching[missIndex - 1].top5.map(({ skuCode }) => skuCode);
     const confirmedSuggestion = matching[missIndex - 1].top5.some(({ skuCode }) => skuCode === suggestedSkuCode) ? suggestedSkuCode : undefined;
-    return [{ spec, ...shortlistSku(spec, products, ids, confirmedSuggestion), alias: false }];
+    const shortlist = shortlistSku(spec, products, ids, confirmedSuggestion);
+    return [{ spec, decision, recalled, ...shortlist, product: decision.needsConfirmation ? undefined : shortlist.product, alias: false }];
   });
   return { mode: misses.length ? extractionMode(true) : "SKU 别名库（未调用模型）", notice: undefined, matches };
 }

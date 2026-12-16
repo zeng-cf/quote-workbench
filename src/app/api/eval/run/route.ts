@@ -36,10 +36,11 @@ export async function POST(request: Request) {
         const { matches } = await matchQuoteSpecs(sample.rawMessyInput, products, { external: hybrid, signal: request.signal });
         const specs = matches.map(({ spec }) => spec);
         const matched = matches.map(({ product }) => product?.skuCode ?? null);
-        return metric(fieldAccuracy(sample.expectedItems, specs), skuAccuracy(sample.expectedSkuCodes!, matched), false);
+        const lines = matches.map(({ spec, decision, recalled }, index) => ({ ...decision, spec, recalled, skuCode: matched[index] }));
+        return { ...metric(fieldAccuracy(sample.expectedItems, specs), skuAccuracy(sample.expectedSkuCodes!, matched), false), lines };
       } catch (error) {
         console.warn("QuoteWorkbench eval sample failed", { sampleId: sample.id, arm: hybrid ? "hybrid" : "baseline", category: diagnosticCategory(error) });
-        return metric(0, 0, true);
+        return { ...metric(0, 0, true), lines: [] };
       }
     };
     const results: { id: string; baseline: Measurement; hybrid: Measurement | null }[] = [];

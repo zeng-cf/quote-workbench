@@ -25,6 +25,7 @@ export async function listPublicProducts() { return (await listProducts()).map(p
 
 /** 仅查询标记为历史的脱敏案例，按规格相似度取前两份并附计价明细。 */
 async function recallHistory(specs: ExtractedItem[]): Promise<HistoryQuote[]> {
+  if (!specs.length) return [];
   const sources = await db.select({ request: quoteRequests, item: quoteItems, sku: productCatalog.skuCode }).from(quoteRequests)
     .innerJoin(quoteItems, eq(quoteItems.requestId, quoteRequests.id))
     .innerJoin(productCatalog, eq(quoteItems.matchedSkuId, productCatalog.id))
@@ -61,14 +62,14 @@ export async function createQuote(title: string, text: string, allowExternalMode
   options.signal?.throwIfAborted();
   const specs = matches.map(({ spec }) => spec);
   if (!specs.length) throw new InputError("没有识别到明细，请使用示例或补充清晰的品类、规格和数量。", 422);
-  const history = await recallHistory(specs);
+  const history = await recallHistory(matches.filter(({ decision }) => !decision.needsConfirmation).map(({ spec }) => spec));
   const positions = locateSources(text, sources, specs.map(({ raw }) => raw));
   options.signal?.throwIfAborted();
   return db.transaction(async (tx) => {
     options.signal?.throwIfAborted();
     const [request] = await tx.insert(quoteRequests).values({ title, rawInputText: text }).returning();
-    const lines = matches.map(({ spec, product, candidateSkuIds, alias }, position) => {
-      const line: QuoteLine = { id: crypto.randomUUID(), spec, skuId: product?.id ?? null, quantity: spec.quantity,
+    const lines = matches.map(({ spec, product, candidateSkuIds, alias, decision }, position) => {
+      const line: QuoteLine = { ...decision, id: crypto.randomUUID(), spec, skuId: product?.id ?? null, quantity: spec.quantity,
         unitPrice: product?.standardPrice ?? null, sources: positions[position], matched_by: alias ? "alias_flywheel" : undefined, candidateSkuIds };
       return { line, product, position, riskFlags: audit(line, product) };
     });
