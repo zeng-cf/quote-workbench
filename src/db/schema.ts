@@ -70,6 +70,8 @@ export const evalBenchmarks = pgTable("eval_benchmarks", {
   id: uuid().primaryKey().defaultRandom(),
   sampleName: text("sample_name").notNull().unique(),
   rawMessyInput: text("raw_messy_input").notNull(),
+  caseType: text("case_type").$type<import("./demo-data").CaseType>().notNull().default("control"),
+  expectedNeedsConfirmation: boolean("expected_needs_confirmation").notNull().default(false),
   expectedItems: jsonb("expected_items_json").$type<ExtractedItem[]>().notNull(),
   expectedSkuCodes: jsonb("expected_sku_codes").$type<string[]>(),
   baselineResult: jsonb("baseline_result").$type<EvalMeasurement>(),

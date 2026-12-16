@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     if (compare && !await hybridInstalled()) throw new InputError("尚未启用混合召回，请先运行数据库迁移。", 503);
     const [samples, products] = await Promise.all([db.select().from(evalBenchmarks).orderBy(asc(evalBenchmarks.sampleName)), listProducts()]);
     const skuCodes = new Set(products.map((product) => product.skuCode));
-    if (!samples.length || samples.some(({ expectedItems, expectedSkuCodes }) => !expectedSkuCodes || expectedSkuCodes.length !== expectedItems.length ||
+    if (!samples.length || samples.some(({ expectedItems, expectedSkuCodes, expectedNeedsConfirmation }) => !expectedSkuCodes || expectedSkuCodes.length !== (expectedNeedsConfirmation ? 0 : expectedItems.length) ||
       expectedSkuCodes.some((sku) => !skuCodes.has(sku)))) throw new InputError("金标 SKU 或目录不完整，请先运行 npm run db:seed。", 503);
     const runSample = async (sample: typeof samples[number], hybrid: boolean): Promise<Measurement> => {
       const mode = extractionMode(hybrid);

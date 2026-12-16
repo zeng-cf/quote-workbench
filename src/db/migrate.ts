@@ -7,7 +7,7 @@ async function migrate() {
   loadEnvConfig(process.cwd(), true);
   const { client } = connectDatabase();
   try {
-    for (const file of ["002_sku_aliases.sql", "003_hybrid_retrieval.sql"]) {
+    for (const file of ["002_sku_aliases.sql", "003_hybrid_retrieval.sql", "004_confirmation_gold.sql"]) {
       const script = await readFile(new URL(`../../sql/${file}`, import.meta.url), "utf8");
       await client.begin(async (transaction) => {
         await transaction`select pg_advisory_xact_lock(137400025)`;
