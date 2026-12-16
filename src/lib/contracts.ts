@@ -70,4 +70,4 @@ export const quoteStreamType = "application/x-ndjson";
 export type ExportResult = { title: string; lines: { skuCode: string; name: string; quantity: number; unitPrice: number; total: number }[] };
 export type ReviewResult = ExportResult & { aliasesLearned: number; persisted: boolean };
 export type EvalMeasurement = { lines?: EvalLine[]; batchId: string; completedAt: string; mode: string; fieldAccuracy: number; skuAccuracy: number; latencyMs: number; failed: boolean };
-export type Benchmark = { id: string; sampleName: string; rawMessyInput: string; expectedCount: number; baseline: EvalMeasurement | null; hybrid: EvalMeasurement | null };
+export type Benchmark = { caseType: "spec_complete" | "insufficient" | "control"; expectedNeedsConfirmation: boolean; expectedSkuCodes: string[]; id: string; sampleName: string; rawMessyInput: string; expectedCount: number; baseline: EvalMeasurement | null; hybrid: EvalMeasurement | null };
