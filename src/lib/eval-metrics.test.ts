@@ -45,17 +45,35 @@ test("错选按选出的 SKU；主动确认按信息不足样本；误确认按�
   assert.equal(judge(samples[1]), null);
 });
 
-test("五类判定；规则胜、双错和失败均保留，跨批次及模拟排除", () => {
+test("五类判定；保留真实错选，排除执行失败、跨批次及模拟", () => {
   const samples = [pair("A", "B", "A"), pair("A", "A", "B"), pair("A", "A", "A"), pair("A", "B", "B"), pair(null, null, null)];
   assert.deepEqual(samples.map(judge), ["模型胜", "规则胜", "平", "都错", "都应确认"]);
   assert.equal(verdict(false, false, true), "都错");
   assert.deepEqual(attribution(samples).counts, { modelWins: 1, ruleWins: 1, bothRight: 2, bothWrong: 1, excluded: 0 });
   samples[2].hybrid!.failed = true;
-  assert.equal(judge(samples[2]), "规则胜");
+  assert.equal(judge(samples[2]), null);
+  assert.deepEqual(attribution(samples).counts, { modelWins: 1, ruleWins: 1, bothRight: 1, bothWrong: 1, excluded: 1 });
+  samples[2].hybrid!.failed = false;
   samples[0].hybrid!.batchId = "other";
   samples[1].hybrid!.mode = "AI · mock";
   assert.equal(attribution(samples).counts.excluded, 2);
   samples[2].hybrid!.mode = "AI · test-model";
   assert.equal(judge(samples[2]), null);
   assert.equal(armSummary(samples, "hybrid"), null);
+});
+
+test("超时及格式失败不进入模型对错、四项比率或独立贡献，仍保留对应规则观测", () => {
+  const valid = pair("A", "A", "A");
+  const timeout = pair("B", "B", "C");
+  const malformed = pair(null, "A", "B");
+  for (const sample of [timeout, malformed]) {
+    Object.assign(sample.hybrid!, { failed: true, lines: [], skuAccuracy: 0 });
+  }
+  const samples = [valid, timeout, malformed];
+  assert.deepEqual(armSummary(samples, "hybrid"), armSummary([valid], "hybrid"));
+  assert.equal(armSummary([timeout, malformed], "hybrid"), null);
+  assert.equal(armSummary(samples, "baseline")?.count, 3);
+  assert.deepEqual(attribution(samples).counts, { modelWins: 0, ruleWins: 0, bothWrong: 0, bothRight: 1, excluded: 2 });
+  valid.baseline!.failed = true;
+  assert.equal(judge(valid), null);
 });

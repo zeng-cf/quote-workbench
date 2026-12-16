@@ -40,7 +40,7 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
       } });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "未能完成评测。");
-      setNotice(`已运行 ${result.count} 条用例。规则组 ${result.baselineFailures} 条失败${compare ? `，混合组 ${result.hybridFailures} 条失败` : ""}；失败计零。`);
+      setNotice(`已运行 ${result.count} 条用例。规则组 ${result.baselineFailures} 条失败${compare ? `，混合组 ${result.hybridFailures} 条失败` : ""}；执行失败单列，不计对错。`);
       startTransition(() => router.refresh());
     } catch (issue) { setError(issue instanceof Error ? issue.message : "未能完成评测。"); }
     finally { setBusy(false); }
@@ -60,16 +60,17 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
       {groups.map(({ key, label }) => {
         const values = samples.map((sample) => sample[key]);
         const recent = values.find((value) => value !== null);
+        const failures = values.filter((value) => value?.failed).length;
         const summary = armSummary(samples, key);
-        const average = (field: "fieldAccuracy" | "skuAccuracy" | "latencyMs") => mean(values.map((value) => value?.[field] ?? null), field === "latencyMs" ? 100 : 1);
+        const average = (field: "fieldAccuracy" | "skuAccuracy" | "latencyMs") => mean(values.map((value) => value?.failed && field !== "latencyMs" ? null : value?.[field] ?? null), field === "latencyMs" ? 100 : 1);
         const metrics = [["SKU 命中率", summary?.skuHitRate], ["错选率 ↓", summary?.wrongRate], ["主动确认率", summary?.confirmationRate], ["误确认率 ↓", summary?.falseConfirmationRate]] as const;
         return <article key={key} className="panel p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{label}</h2>
           <span className="text-xs text-zinc-500">{recent ? recent.mode + " · " + recent.completedAt.replace("T", " ").slice(0, 19) + " UTC" : "尚未运行"}</span></div>
           <dl className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">{metrics.map(([name, value]) =>
             <div key={name}><dt className="text-zinc-600">{name}</dt><dd className="mt-1 font-mono text-xl font-semibold">{percentage(value ?? null)}</dd></div>)}
           </dl>
-          <p className="mt-4 border-t border-zinc-100 pt-3 text-xs leading-5 text-zinc-600">原口径 · 字段 {percentage(average("fieldAccuracy"))}　SKU Top-1 {percentage(average("skuAccuracy"))}　平均 {milliseconds(average("latencyMs"))}</p>
-          {recent && !summary && <p className="text-xs text-amber-800">旧数据或批次混合，请重跑。</p>}
+          <p className="mt-4 border-t border-zinc-100 pt-3 text-xs leading-5 text-zinc-600">有效 {summary?.count ?? "—"} 条 · 执行失败 {failures} 条 · 有效样本字段 {percentage(average("fieldAccuracy"))}　SKU Top-1 {percentage(average("skuAccuracy"))}　平均（含失败） {milliseconds(average("latencyMs"))}</p>
+          {recent && !summary && values.some((value) => value && !value.failed) && <p className="text-xs text-amber-800">旧数据或批次混合，请重跑。</p>}
         </article>;
       })}
     </div>
@@ -81,7 +82,7 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
       {!!wins.length && <ul className="mt-3 space-y-2 border-t border-zinc-100 pt-3 text-xs leading-5">{wins.map((sample) => <li key={sample.id}><strong>{sample.sampleName}：</strong>{explainWin(sample)}</li>)}</ul>}
     </section>
     {firstBaseline && firstHybrid && firstBaseline.batchId !== firstHybrid.batchId && <p className="mb-3 text-xs text-zinc-700">当前两组来自不同批次；请重跑两组进行严格的同批对照。</p>}
-    <section className="panel overflow-hidden" aria-labelledby="eval-heading"><div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"><div><h2 id="eval-heading" className="flex items-center gap-2 text-base font-semibold"><Activity size={17} aria-hidden />标准测试用例</h2><p className="mt-2 text-xs leading-5 text-zinc-600">命中按有目标的样本等权；错选按实际选出的 SKU，含应问仍选。主动确认看信息不足样本，误确认看有目标样本。缺行、多行和失败计错。</p></div><Badge>Gold Dataset · {samples.length} 条</Badge></div>
+    <section className="panel overflow-hidden" aria-labelledby="eval-heading"><div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"><div><h2 id="eval-heading" className="flex items-center gap-2 text-base font-semibold"><Activity size={17} aria-hidden />标准测试用例</h2><p className="mt-2 text-xs leading-5 text-zinc-600">命中按有目标的样本等权；错选按实际选出的 SKU，含应问仍选。主动确认看信息不足样本，误确认看有目标样本。缺行、多行计错；执行失败不计对错。</p></div><Badge>Gold Dataset · {samples.length} 条</Badge></div>
       {samples.length ? <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="可滚动的评测结果"><table className="grid-table min-w-260"><thead><tr>{["样本 / caseType", "原文摘要", "规则结果", "模型结果", "金标", "判定"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
         <tbody>{samples.map((sample) => {
           const result = judge(sample);
@@ -101,10 +102,11 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
 
 function MetricResult({ sample, value }: { sample: Benchmark; value: EvalMeasurement | null }) {
   if (!value) return <>—</>;
+  if (value.failed) return <div><Badge variant="warning">执行失败</Badge><p className="mt-1 text-zinc-600">{milliseconds(value.latencyMs)} · 不计对错</p></div>;
   const hit = correct(sample, value);
   return <div className="space-y-1">
     {value.lines && <div className="flex items-start gap-2">
-      <div>{value.failed ? "执行失败" : value.lines.length ? value.lines.map((line, index) => <div key={index} className="font-mono">
+      <div>{value.lines.length ? value.lines.map((line, index) => <div key={index} className="font-mono">
         {line.needsConfirmation ? <details><summary>待确认</summary><p className="max-w-48 font-sans leading-5">{line.confirmationQuestion}</p></details> : line.skuCode ?? "未选型"}
         {line.origin === "guard" && <Badge variant="warning">校验拦截</Badge>}{line.origin === "fallback" && <Badge variant="warning">本地降级</Badge>}
       </div>) : "漏行"}</div>

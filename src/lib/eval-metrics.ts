@@ -29,7 +29,7 @@ export function isMock(mode: string) {
 
 export function comparable(sample: Benchmark) {
   const { baseline, hybrid } = sample;
-  return !!(baseline?.lines && hybrid?.lines && baseline.batchId === hybrid.batchId &&
+  return !!(baseline?.lines && hybrid?.lines && !baseline.failed && !hybrid.failed && baseline.batchId === hybrid.batchId &&
     baseline.lines.every((line) => line.origin === "baseline") && hybrid.lines.every((line) => line.origin === "model") &&
     hybrid.mode.startsWith("AI · ") && !isMock(hybrid.mode) && !hybrid.mode.includes("降级"));
 }
@@ -44,7 +44,7 @@ const ratio = (count: number, total: number) => total ? Math.round(count * 10000
 export function armSummary(samples: Benchmark[], arm: Arm) {
   const results = samples.flatMap((sample) => {
     const result = sample[arm];
-    return result?.lines ? [{ sample, result, lines: result.lines }] : [];
+    return result?.lines && !result.failed ? [{ sample, result, lines: result.lines }] : [];
   });
   if (!results.length || new Set(results.map(({ result }) => result.batchId)).size !== 1) return null;
   const targets = results.filter(({ sample }) => !sample.expectedNeedsConfirmation);
