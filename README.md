@@ -34,8 +34,6 @@
 ├── next.config.ts
 ├── package.json / package-lock.json
 ├── eslint.config.mjs
-├── pnpm-lock.yaml
-├── pnpm-workspace.yaml
 ├── sql/002_sku_aliases.sql / 003_hybrid_retrieval.sql
 ├── postcss.config.mjs
 ├── tsconfig.json
@@ -89,6 +87,8 @@
 ```
 
 ## 容器交付（PowerShell）
+
+> **本机验证状态（2026-12-16 记录）**：当前 Windows 本机未安装 Docker Engine / Compose，也未安装 PostgreSQL 客户端（`psql` 不可用、无 WSL 发行版）；下列容器编排、PG 初始化与 Web 端口服务**均未在本机实跑验证**，http://127.0.0.1:3000 未在本机启动确认。本机仅通过 `npm run typecheck`（`tsc --noEmit`）；测试、Next.js 构建与 Docker 镜像构建只在 CI（隔离 PostgreSQL 14 + pgvector 容器）中执行。本节命令是环境前置说明，不代表本机已部署或镜像已构建成功。
 
 需要可运行 Linux 容器的 Docker Engine 和 Compose v2+。新 Compose 使用 PostgreSQL 14 + pgvector，使用独立数据卷，不会把旧 PostgreSQL 17 数据卷直接挂载到 14。若需要旧数据，应先确认跨版本逻辑导出及恢复兼容性，不要直接复用数据目录。
 
@@ -150,6 +150,8 @@ npm run build
 docker compose --env-file .env.local config --quiet
 docker compose --env-file .env.local build
 ```
+
+本机无 Docker 时，`docker compose config/build` 无法执行，不代表镜像构建失败；`npm run lint / test / build` 需要 Node 22 及可用的数据库环境。2026-12-16 在本机仅实跑 `npm run typecheck`，其余命令未在本机验证。
 
 CI 在 Push／PR 启动隔离的 PostgreSQL 14 + pgvector 服务，连续应用两次迁移并灌入种子，再执行测试、Next.js 构建和 Docker 镜像构建。本机若也要运行数据库集成测试，可将 `QUOTE_TEST_DATABASE_URL`、`QUOTE_HYBRID_TEST_DATABASE_URL` 指向已初始化的测试库（库名必须以 `_test` 结尾）。
 
