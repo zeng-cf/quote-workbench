@@ -55,5 +55,7 @@ test("五类判定；规则胜、双错和失败均保留，跨批次及模拟�
   samples[0].hybrid!.batchId = "other";
   samples[1].hybrid!.mode = "AI · mock";
   assert.equal(attribution(samples).counts.excluded, 2);
+  samples[2].hybrid!.mode = "AI · test-model";
+  assert.equal(judge(samples[2]), null);
   assert.equal(armSummary(samples, "hybrid"), null);
 });

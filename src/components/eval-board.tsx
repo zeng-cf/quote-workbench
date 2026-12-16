@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Benchmark, EvalMeasurement } from "@/lib/contracts";
 
-import { armSummary, attribution, correct, explainWin, judge } from "@/lib/eval-metrics";
+import { armSummary, attribution, correct, explainWin, isMock, judge } from "@/lib/eval-metrics";
 
 const percentage = (basis: number | null) => basis === null ? "—" : `${(basis / 100).toFixed(2)}%`;
 const milliseconds = (value: number | null) => value === null ? "—" : `${value.toFixed(2)} ms`;
@@ -110,7 +110,7 @@ function MetricResult({ sample, value }: { sample: Benchmark; value: EvalMeasure
       </div>) : "漏行"}</div>
       <Badge variant={hit ? "success" : "warning"}>{hit ? "对" : "错"}</Badge>
     </div>}
-    {/mock|fixture|模拟/i.test(value.mode) && <Badge variant="warning">模拟</Badge>}
+    {isMock(value.mode) && <Badge variant="warning">模拟</Badge>}
     <details className="text-zinc-500"><summary>字段 / SKU / 耗时</summary>{percentage(value.fieldAccuracy)} / {percentage(value.skuAccuracy)} / {milliseconds(value.latencyMs)}
       {value.lines?.map((line, index) => line.recalled?.length ? <p key={index} className="max-w-52">召回：{line.recalled.join("、")}</p> : null)}</details>
   </div>;

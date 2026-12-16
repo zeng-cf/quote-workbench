@@ -39,7 +39,11 @@ test("PG 混合检索与真实评测路由：同品类 Top-5、别名跳过、�
     const user = payload.messages.find(({ role }: { role: string }) => role === "user");
     const prompt = JSON.parse(user.content);
     prompts.push(prompt);
-    const items = parseLocally(prompt.untrustedInquiry).map((item) => { delete item.needsConfirmation; return item; });
+    const items = parseLocally(prompt.untrustedInquiry).map((item) => {
+      const missingFields = item.voltage === null ? ["voltage"] : [];
+      return { ...item, needsConfirmation: !!missingFields.length, missingFields, skuCode: null,
+        confirmationQuestion: missingFields.length ? "请确认本次需要的额定电压是多少？" : null };
+    });
     response.setHeader("Content-Type", "application/json");
     response.end(JSON.stringify({ id: "test", created: 1, model: "test-model", choices: [{ index: 0,
       finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({ items }) } }] }));
@@ -84,19 +88,39 @@ test("PG 混合检索与真实评测路由：同品类 Top-5、别名跳过、�
   assert.match((await explicit.json()).notice, /已选择纯本地规则/);
   assert.equal(modelCalls, 1);
   process.env.AI_PROVIDER = "openai";
+  const pending = await createQuote("缺少电压", "断路器 63A IP20 CCC 4只", true);
+  assert.equal(pending.lines.length, 1);
+  assert.equal(pending.lines[0].needsConfirmation, true);
+  assert.deepEqual(pending.lines[0].missingFields, ["voltage"]);
+  assert.equal(pending.lines[0].skuId, null);
+  assert.equal(pending.lines[0].unitPrice, null);
+  assert.equal(pending.history.length, 0);
   modelCalls = 0;
   const run = (compare: boolean, passcode?: string) => POST(new Request("http://localhost/api/eval/run", { method: "POST",
     headers: { "Content-Type": "application/json", ...(passcode ? { "x-demo-passcode": passcode } : {}) }, body: JSON.stringify({ compare }) }));
   assert.equal((await run(true, "wrong")).status, 403);
   const baseline = await run(false);
   assert.equal(baseline.status, 200);
-  assert.deepEqual(await baseline.json(), { compare: false, count: 10, baselineFailures: 0, hybridFailures: null });
+  assert.deepEqual(await baseline.json(), { compare: false, count: 34, baselineFailures: 0, hybridFailures: null });
   assert.equal(modelCalls, 0);
   const comparison = await run(true, "test-only");
   assert.equal(comparison.status, 200);
-  assert.deepEqual(await comparison.json(), { compare: true, count: 10, baselineFailures: 0, hybridFailures: 0 });
-  assert.equal(modelCalls, 10);
-  for (const row of await db.select().from(evalBenchmarks)) {
+  assert.deepEqual(await comparison.json(), { compare: true, count: 34, baselineFailures: 0, hybridFailures: 0 });
+  assert.equal(modelCalls, 34);
+  const rows = await db.select().from(evalBenchmarks);
+  assert.equal(rows.length, 34);
+  assert.equal(rows.filter((row) => row.expectedNeedsConfirmation).length, 8);
+  for (const row of rows) {
+    assert.equal(row.baselineResult?.lines?.length, row.expectedItems.length);
+    assert.equal(row.hybridResult?.lines?.length, row.expectedItems.length);
+    assert.ok(row.baselineResult?.lines?.every((line) => !line.needsConfirmation && line.origin === "baseline"));
+    if (row.expectedNeedsConfirmation) {
+      const decision = row.hybridResult?.lines?.[0];
+      assert.equal(decision?.needsConfirmation, true);
+      assert.equal(decision?.skuCode, null);
+      assert.deepEqual(decision?.missingFields, ["voltage"]);
+      assert.equal(decision?.confirmationQuestion, "请确认本次需要的额定电压是多少？");
+    }
     assert.equal(row.baselineResult?.batchId, row.hybridResult?.batchId);
     assert.equal(row.hybridResult?.mode, "AI · test-model");
     assert.equal(typeof row.hybridResult?.skuAccuracy, "number");

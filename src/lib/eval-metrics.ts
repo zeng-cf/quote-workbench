@@ -23,11 +23,15 @@ export function verdict(rule: boolean, model: boolean, expectConfirmation: boole
   return rule ? "规则胜" : model ? "模型胜" : "都错";
 }
 
+export function isMock(mode: string) {
+  return /mock|fixture|test-model|模拟/i.test(mode);
+}
+
 export function comparable(sample: Benchmark) {
   const { baseline, hybrid } = sample;
   return !!(baseline?.lines && hybrid?.lines && baseline.batchId === hybrid.batchId &&
     baseline.lines.every((line) => line.origin === "baseline") && hybrid.lines.every((line) => line.origin === "model") &&
-    hybrid.mode.startsWith("AI · ") && !/mock|fixture|模拟|降级/i.test(hybrid.mode));
+    hybrid.mode.startsWith("AI · ") && !isMock(hybrid.mode) && !hybrid.mode.includes("降级"));
 }
 
 export function judge(sample: Benchmark) {
