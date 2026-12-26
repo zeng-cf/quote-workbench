@@ -23,8 +23,9 @@ export async function POST(request: Request) {
       { status: 429, headers: { ...responseHeaders, "Retry-After": String(retryAfterSeconds) } });
     const { text, title, sources, engine } = await readJson(request, parseSchema);
     const hasPasscode = Boolean(request.headers.get("x-demo-passcode")?.trim());
+    const authorized = verifyModelAccess(request).allowExternalModel;
     const access = engine === "local" ? { external: false, notice: "已选择纯本地规则；未调用外部模型或混合检索。" } : decideModelAccess({
-      authorized: verifyModelAccess(request).allowExternalModel,
+      authorized,
       hasPasscode,
       guestEnabled: process.env.DEEPSEEK_GUEST_ENABLED === "true" && modelConfig()?.provider === "deepseek",
       reserve: () => reserveVisitor(estimateExtractionTokens(text), limitValue(process.env.DEEPSEEK_GUEST_DAILY_CALLS, 20),
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
       : !external ? (hasPasscode ? "外部模型口令无效或服务端未配置口令，已降级使用纯本地规则。" : "未填写外部模型口令，已使用纯本地规则。")
       : undefined;
     if (!request.headers.get("accept")?.split(",").some((value) => value.trim() === quoteStreamType)) {
-      return Response.json(await createQuote(title, text, external, sources, { signal: request.signal, notice }), { status: 201, headers: responseHeaders });
+      return Response.json({ ...(await createQuote(title, text, external, sources, { signal: request.signal, notice })), canPersist: authorized }, { status: 201, headers: responseHeaders });
     }
     const abort = new AbortController();
     const signal = AbortSignal.any([request.signal, abort.signal]);
@@ -45,7 +46,7 @@ export async function POST(request: Request) {
         const send = (event: ParseEvent) => { if (!signal.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); };
         send({ type: "start", notice });
         void createQuote(title, text, external, sources, { signal, progress: send, notice }).then(
-          (result) => send({ type: "done", result }),
+          (result) => send({ type: "done", result: { ...result, canPersist: authorized } }),
           (error: unknown) => {
             if (signal.aborted) return;
             if (!(error instanceof InputError)) console.error("QuoteWorkbench stream failed:", error instanceof Error ? error.name : "unknown");

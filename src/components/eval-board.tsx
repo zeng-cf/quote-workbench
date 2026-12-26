@@ -2,7 +2,7 @@
 
 import { Activity, CirclePlay } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Benchmark, EvalMeasurement } from "@/lib/contracts";
@@ -25,6 +25,7 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
   const paired = samples.length - counts.excluded;
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const runningRef = useRef(false);
   const [refreshing, startTransition] = useTransition();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -33,6 +34,8 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
   const firstHybrid = samples.find((sample) => sample.hybrid)?.hybrid;
 
   async function run(compare: boolean) {
+    if (runningRef.current) return;
+    runningRef.current = true;
     setBusy(true); setNotice(""); setError("");
     try {
       const response = await fetch("/api/eval/run", { method: "POST", body: JSON.stringify({ compare }), headers: {
@@ -43,7 +46,7 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
       setNotice(`已运行 ${result.count} 条用例。规则组 ${result.baselineFailures} 条失败${compare ? `，混合组 ${result.hybridFailures} 条失败` : ""}；执行失败单列，不计对错。`);
       startTransition(() => router.refresh());
     } catch (issue) { setError(issue instanceof Error ? issue.message : "未能完成评测。"); }
-    finally { setBusy(false); }
+    finally { runningRef.current = false; setBusy(false); }
   }
 
   return <div className="mx-auto max-w-425 px-4 py-6 sm:px-7 lg:py-8">
@@ -54,7 +57,7 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
     {notice && <p role="status" className="mb-4 rounded-lg border border-zinc-200 bg-white p-3 text-sm">{notice}</p>}
     {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {(!configured || !hasPasscode || !passcode.trim()) && <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-950">
-      {!configured ? "外部模型未配置，当前只能运行规则基线。" : !hasPasscode ? "服务端未设置评测口令（DEMO_PASSCODE），外部对照不可用。" : "输入管理员提供的对照评测口令（服务端 DEMO_PASSCODE）后可运行外部模型；无需口令也可点击「只跑本地基线」。"} 未运行显示「—」，不填充模拟结果。
+      {!configured ? "外部模型未配置，当前只能运行规则基线。" : !hasPasscode ? "服务端未启用对照评测口令，外部对照暂不可用。" : "请向管理员索取对照评测口令，输入后可运行外部模型；无需口令也可点击「只跑本地基线」。"} 未运行显示「—」，不填充模拟结果。
     </p>}
     <div className="mb-4 grid gap-3 md:grid-cols-2">
       {groups.map(({ key, label }) => {
@@ -69,7 +72,12 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
           <dl className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">{metrics.map(([name, value]) =>
             <div key={name}><dt className="text-zinc-600">{name}</dt><dd className="mt-1 font-mono text-xl font-semibold">{percentage(value ?? null)}</dd></div>)}
           </dl>
-          <p className="mt-4 border-t border-zinc-100 pt-3 text-xs leading-5 text-zinc-600">有效 {summary?.count ?? "—"} 条 · 执行失败 {failures} 条 · 有效样本字段 {percentage(average("fieldAccuracy"))}　SKU Top-1 {percentage(average("skuAccuracy"))}　平均（含失败） {milliseconds(average("latencyMs"))}</p>
+          <p className="mt-4 flex flex-wrap gap-x-3 gap-y-1 border-t border-zinc-100 pt-3 text-xs leading-5 text-zinc-600">
+            <span className="whitespace-nowrap">有效 {summary?.count ?? "—"} 条 · 执行失败 {failures} 条</span>
+            <span className="whitespace-nowrap">有效样本字段 {percentage(average("fieldAccuracy"))}</span>
+            <span className="whitespace-nowrap">SKU Top-1 {percentage(average("skuAccuracy"))}</span>
+            <span className="whitespace-nowrap">平均（含失败） {milliseconds(average("latencyMs"))}</span>
+          </p>
           {recent && !summary && values.some((value) => value && !value.failed) && <p className="text-xs text-amber-800">旧数据或批次混合，请重跑。</p>}
         </article>;
       })}
@@ -82,7 +90,7 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
       {!!wins.length && <ul className="mt-3 space-y-2 border-t border-zinc-100 pt-3 text-xs leading-5">{wins.map((sample) => <li key={sample.id}><strong>{sample.sampleName}：</strong>{explainWin(sample)}</li>)}</ul>}
     </section>
     {firstBaseline && firstHybrid && firstBaseline.batchId !== firstHybrid.batchId && <p className="mb-3 text-xs text-zinc-700">当前两组来自不同批次；请重跑两组进行严格的同批对照。</p>}
-    <section className="panel overflow-hidden" aria-labelledby="eval-heading"><div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"><div><h2 id="eval-heading" className="flex items-center gap-2 text-base font-semibold"><Activity size={17} aria-hidden />标准测试用例</h2><p className="mt-2 text-xs leading-5 text-zinc-600">命中按有目标的样本等权；错选按实际选出的 SKU，含应问仍选。主动确认看信息不足样本，误确认看有目标样本。缺行、多行计错；执行失败不计对错。</p></div><Badge>Gold Dataset · {samples.length} 条</Badge></div>
+    <section className="panel overflow-hidden" aria-labelledby="eval-heading"><div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"><div><h2 id="eval-heading" className="flex items-center gap-2 text-base font-semibold"><Activity size={17} aria-hidden />标准测试用例</h2><p className="mt-2 text-xs leading-5 text-zinc-600">命中率按有目标样本等权；错选率按实际选出的 SKU 条数（含应问仍选）。主动确认率看信息不足样本，误确认率看有目标样本（仅计模型主动追问，不含校验拦截触发的待确认）。缺行、多行计错；执行失败不计对错。</p></div><Badge>Gold Dataset · {samples.length} 条</Badge></div>
       {samples.length ? <>
         <p className="px-4 pb-2 text-[11px] text-zinc-500 xl:hidden">← 左右滑动查看原文摘要、规则/模型结果与金标 →</p>
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="可滚动的评测结果"><table className="grid-table min-w-260"><thead><tr>{["样本 / caseType", "判定", "原文摘要", "规则结果", "模型结果", "金标"].map((name, index) => <th key={name} scope="col" className={index === 0 ? "sticky left-0 z-10 bg-zinc-50 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]" : undefined}>{name}</th>)}</tr></thead>

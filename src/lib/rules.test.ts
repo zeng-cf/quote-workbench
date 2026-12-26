@@ -47,6 +47,10 @@ test("超过 50 条明细时本地解析抛出明确的超限提示", async () =
   await assert.rejects(extractSpecs(overLimit, false), /51 条.*50 条上限/);
 });
 
+test("负数量在本地解析时明确报错拦截", async () => {
+  await assert.rejects(extractSpecs("断路器 230V 16A CCC -10只", false), /负数数量/);
+});
+
 test("AI SDK 走兼容 Chat JSON 模式；有证据的结构被接受，无证据电流被拒绝", async (context) => {
   const config = { OPENAI_API_KEY: "synthetic-key", OPENAI_BASE_URL: "https://example.test/v1", OPENAI_MODEL: "synthetic-model", DEMO_PASSCODE: "synthetic-passcode" };
   const saved = new Map(Object.keys(config).map((key) => [key, process.env[key]]));

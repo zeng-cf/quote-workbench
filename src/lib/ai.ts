@@ -193,10 +193,15 @@ function evidenceValidator(text: string) {
   };
 }
 
+const negativeQuantity = /(?:数量\s*[:：=]?\s*[-−]\s*\d+)|(?:^|[\s,，;；:：×*])[-−]\s*\d+\s*(?:台|只|个|件|套|PCS\b)/iu;
+
 /** 非流式客户端及评测继续走同一 JSON 模式和确定性取证。 */
 export async function extractSpecs(text: string, allowExternalModel = false, signal?: AbortSignal, matching?: MatchContext[]): Promise<GroundedItem[]> {
   const config = allowExternalModel ? modelConfig() : null;
   if (!config) {
+    if (inquiryRows(text).some((row) => negativeQuantity.test(row.normalize("NFKC")))) {
+      throw new InputError("检测到负数数量，请将询价原文中的数量修改为正整数后重试。", 422);
+    }
     const items = parseLocally(text);
     if (items.length > maxQuoteLines) throw new InputError(`询价明细共 ${items.length} 条，超过单次 ${maxQuoteLines} 条上限，请拆分后重试。`, 422);
     return items.map(({ needsConfirmation, ...item }) => ({ ...itemSchema.parse(item), ...(needsConfirmation ? { needsConfirmation } : {}) }));

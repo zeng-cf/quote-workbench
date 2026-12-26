@@ -49,6 +49,14 @@ test("Excel .xls 和 .xlsx：嗅探标题、补明确单位、继承合并品名
       { voltage: 400, current: 32, quantity: 2 }, { voltage: 400, current: 63, quantity: null },
     ]);
   }
+  const titledBook = xlsx.utils.book_new();
+  const titledSheet = xlsx.utils.aoa_to_sheet([
+    ["项目名称", "车间配电改造辅料询价"],
+    ["设备名称", "额定电压(V)", "需求量"],
+    ["断路器", 400, 5],
+  ]);
+  xlsx.utils.book_append_sheet(titledBook, titledSheet, "询价单");
+  assert.equal(excelSource(xlsx.write(titledBook, { type: "buffer", bookType: "xlsx", compression: true }), "xlsx").title, "车间配电改造辅料询价");
 });
 
 test("文本 PDF 提取页码和行号；空白文本层友好拒绝", async () => {

@@ -120,7 +120,7 @@ export function excelSource(data: Buffer, kind: "xls" | "xlsx") {
       for (let row = range.s.r; row < header; row++) {
         const line = columns.map((column) => at(row, column)).filter(Boolean).join(" ").trim();
         if (!line) continue;
-        const candidate = line.replace(/^(?:项目名称|询价标题|项目|标题|工程名称)\s*[:：]\s*/, "").trim().slice(0, 100);
+        const candidate = line.replace(/^(?:项目名称|询价标题|项目|标题|工程名称)(?:\s*[:：]\s*|\s+)/, "").trim().slice(0, 100);
         if (candidate) { detectedTitle = candidate; break; }
       }
     }
