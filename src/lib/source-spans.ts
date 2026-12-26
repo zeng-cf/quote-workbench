@@ -1,5 +1,6 @@
 import { maxQuoteText, maxSourceBlocks, sourceLabelSchema, type SourceSpan, type UploadResult } from "./contracts";
 import { InputError } from "./http";
+import { visionConfigured } from "./upload-vision";
 
 /** 将来源与原文分开；索引使用 JS UTF-16 偏移，与模型返回原文匹配方式一致。 */
 export function joinSourceBlocks(blocks: { text: string; label: string }[]): UploadResult {
@@ -15,7 +16,7 @@ export function joinSourceBlocks(blocks: { text: string; label: string }[]): Upl
     text += (text ? "\n" : "") + fragment;
     sources.push({ start, end, label });
   }
-  if (!text) throw new InputError("文件没有可提取的文本，请检查文件内容；扫描 PDF 请改传截图。", 422);
+  if (!text) throw new InputError(visionConfigured() ? "文件没有可提取的文本，请检查文件内容；扫描 PDF 请改传截图或直接粘贴原文。" : "文件没有可提取的文本（暂不支持扫描版图片 PDF），请复制原文后直接粘贴。", 422);
   return { text, sources };
 }
 

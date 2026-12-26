@@ -4,7 +4,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { closedRows } from "./closed-rows";
 import { z } from "zod";
 import { decide } from "./confirmation";
-import { categories, confirmationSchema, type Decision, extractionSchema, itemSchema, type EvidenceField, type ExtractedItem, type ParseProgress, type PublicProduct } from "./contracts";
+import { categories, confirmationSchema, type Decision, extractionSchema, itemSchema, maxQuoteLines, type EvidenceField, type ExtractedItem, type ParseProgress, type PublicProduct } from "./contracts";
+import { InputError } from "./http";
 
 const aliases = { 断路器: /MCB|MCCB|空气开关|空开/, 接触器: /CONTACTOR/, 继电器: /RELAY/, 变频器: /VFD|变频调速器/,
   熔断器: /FUSE|保险丝/, 浪涌保护器: /SPD|浪涌保护/, 隔离开关: /DISCONNECTOR|隔离刀闸/, 电源模块: /POWER SUPPLY|导轨电源/ };
@@ -197,7 +198,7 @@ export async function extractSpecs(text: string, allowExternalModel = false, sig
   const config = allowExternalModel ? modelConfig() : null;
   if (!config) {
     const items = parseLocally(text);
-    if (items.length > 50) throw new Error("询价最多支持 50 条明细。");
+    if (items.length > maxQuoteLines) throw new InputError(`询价明细共 ${items.length} 条，超过单次 ${maxQuoteLines} 条上限，请拆分后重试。`, 422);
     return items.map(({ needsConfirmation, ...item }) => ({ ...itemSchema.parse(item), ...(needsConfirmation ? { needsConfirmation } : {}) }));
   }
   const { object } = await generateObject(extractionOptions(config, text, signal, undefined, matching));

@@ -48,13 +48,13 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
 
   return <div className="mx-auto max-w-425 px-4 py-6 sm:px-7 lg:py-8">
     <header className="mb-6 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">工作区 / 03</p><h1 className="text-3xl font-semibold tracking-tight">规则 vs 模型评测</h1><p className="mt-2 text-sm leading-6 text-zinc-600">同品类、同电流、不同规格：选对了哪个版本，什么时候该追问？</p></div>
-      <div className="flex flex-wrap items-end gap-2"><label className="text-xs">对照评测口令<input className="field mt-1 block" type="password" autoComplete="off" maxLength={256} value={passcode} disabled={busy} onChange={(event) => setPasscode(event.target.value)} /></label>
+      <div className="flex flex-wrap items-end gap-2"><label className="text-xs">对照评测口令<input className="field mt-1 block" type="password" autoComplete="off" maxLength={256} placeholder="由管理员提供" value={passcode} disabled={busy} onChange={(event) => { setPasscode(event.target.value); setError(""); }} /></label>
         <Button variant="outline" disabled={busy || refreshing || !samples.length} onClick={() => run(false)}>只跑本地基线</Button>
         <Button disabled={busy || refreshing || !samples.length || !configured || !hasPasscode || !passcode.trim()} onClick={() => run(true)}><CirclePlay />{busy || refreshing ? "正在评测…" : "运行两组对照"}</Button></div></header>
     {notice && <p role="status" className="mb-4 rounded-lg border border-zinc-200 bg-white p-3 text-sm">{notice}</p>}
     {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {(!configured || !hasPasscode || !passcode.trim()) && <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-950">
-      {!configured ? "外部模型未配置，当前只能运行规则基线。" : !hasPasscode ? "服务端未设置评测口令，外部对照不可用。" : "输入评测口令后可运行外部模型。"} 未运行显示「—」，不填充模拟结果。
+      {!configured ? "外部模型未配置，当前只能运行规则基线。" : !hasPasscode ? "服务端未设置评测口令（DEMO_PASSCODE），外部对照不可用。" : "输入管理员提供的对照评测口令（服务端 DEMO_PASSCODE）后可运行外部模型；无需口令也可点击「只跑本地基线」。"} 未运行显示「—」，不填充模拟结果。
     </p>}
     <div className="mb-4 grid gap-3 md:grid-cols-2">
       {groups.map(({ key, label }) => {
@@ -83,18 +83,21 @@ export function EvalBoard({ samples, configured, hasPasscode }: { samples: Bench
     </section>
     {firstBaseline && firstHybrid && firstBaseline.batchId !== firstHybrid.batchId && <p className="mb-3 text-xs text-zinc-700">当前两组来自不同批次；请重跑两组进行严格的同批对照。</p>}
     <section className="panel overflow-hidden" aria-labelledby="eval-heading"><div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"><div><h2 id="eval-heading" className="flex items-center gap-2 text-base font-semibold"><Activity size={17} aria-hidden />标准测试用例</h2><p className="mt-2 text-xs leading-5 text-zinc-600">命中按有目标的样本等权；错选按实际选出的 SKU，含应问仍选。主动确认看信息不足样本，误确认看有目标样本。缺行、多行计错；执行失败不计对错。</p></div><Badge>Gold Dataset · {samples.length} 条</Badge></div>
-      {samples.length ? <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="可滚动的评测结果"><table className="grid-table min-w-260"><thead><tr>{["样本 / caseType", "原文摘要", "规则结果", "模型结果", "金标", "判定"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
-        <tbody>{samples.map((sample) => {
-          const result = judge(sample);
-          return <tr key={sample.id} className="hover:bg-zinc-50">
-            <td><div className="mb-1 font-medium">{sample.sampleName}</div><Badge>{sample.caseType}</Badge></td>
-            <td className="max-w-72"><details><summary className="cursor-pointer leading-5">{sample.rawMessyInput.slice(0, 44)}{sample.rawMessyInput.length > 44 && "…"}</summary>
-              <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-xs leading-5 text-zinc-600">{sample.rawMessyInput}</pre><span>预期 {sample.expectedCount} 行</span></details></td>
-            {groups.map(({ key }) => <td key={key}><MetricResult sample={sample} value={sample[key]} /></td>)}
-            <td className="font-mono">{sample.expectedNeedsConfirmation ? "待确认" : sample.expectedSkuCodes.map((code, index) => <div key={index}>{code}</div>)}</td>
-            <td><Badge variant={result === "模型胜" ? "success" : result === "都错" || result === "规则胜" ? "warning" : undefined}>{result ?? "—"}</Badge></td>
-          </tr>;
-        })}</tbody></table></div>
+      {samples.length ? <>
+        <p className="px-4 pb-2 text-[11px] text-zinc-500 xl:hidden">← 左右滑动查看原文摘要、规则/模型结果与金标 →</p>
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="可滚动的评测结果"><table className="grid-table min-w-260"><thead><tr>{["样本 / caseType", "判定", "原文摘要", "规则结果", "模型结果", "金标"].map((name, index) => <th key={name} scope="col" className={index === 0 ? "sticky left-0 z-10 bg-zinc-50 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]" : undefined}>{name}</th>)}</tr></thead>
+          <tbody>{samples.map((sample) => {
+            const result = judge(sample);
+            return <tr key={sample.id} className="hover:bg-zinc-50">
+              <td className="sticky left-0 z-10 bg-white shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]"><div className="mb-1 font-medium">{sample.sampleName}</div><Badge>{sample.caseType}</Badge></td>
+              <td><Badge variant={result === "模型胜" ? "success" : result === "都错" || result === "规则胜" ? "warning" : undefined}>{result ?? "—"}</Badge></td>
+              <td className="max-w-72"><details><summary className="cursor-pointer leading-5">{sample.rawMessyInput.slice(0, 44)}{sample.rawMessyInput.length > 44 && "…"}</summary>
+                <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-xs leading-5 text-zinc-600">{sample.rawMessyInput}</pre><span>预期 {sample.expectedCount} 行</span></details></td>
+              {groups.map(({ key }) => <td key={key}><MetricResult sample={sample} value={sample[key]} /></td>)}
+              <td className="font-mono">{sample.expectedNeedsConfirmation ? "待确认" : sample.expectedSkuCodes.map((code, index) => <div key={index}>{code}</div>)}</td>
+            </tr>;
+          })}</tbody></table></div>
+      </>
         : <p className="border-t border-zinc-200 p-5 text-sm text-zinc-600">未读取到金标用例，请检查数据库和种子数据。</p>}
     </section>
   </div>;

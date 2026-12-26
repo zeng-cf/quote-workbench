@@ -42,6 +42,7 @@ test("Excel .xls 和 .xlsx：嗅探标题、补明确单位、继承合并品名
   xlsx.utils.book_append_sheet(book, sheet, "配电");
   for (const extension of ["xls", "xlsx"] as const) {
     const result = excelSource(xlsx.write(book, { type: "buffer", bookType: extension, compression: true }), extension);
+    assert.equal(result.title, "询价测试");
     assert.equal(result.text, "断路器\t400 V\t32 A\tCE\t数量：2\n断路器\t400 V\t63 A\tCCC");
     assert.deepEqual(result.sources.map(({ label }) => label), ["Excel · 配电 · 第 3 行", "Excel · 配电 · 第 4 行"]);
     assert.deepEqual(parseLocally(result.text).map(({ voltage, current, quantity }) => ({ voltage, current, quantity })), [

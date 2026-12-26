@@ -22,15 +22,18 @@ export async function POST(request: Request) {
     if (retryAfterSeconds) return Response.json({ error: `解析过于频繁，请在 ${retryAfterSeconds} 秒后重试。`, retryAfterSeconds },
       { status: 429, headers: { ...responseHeaders, "Retry-After": String(retryAfterSeconds) } });
     const { text, title, sources, engine } = await readJson(request, parseSchema);
+    const hasPasscode = Boolean(request.headers.get("x-demo-passcode")?.trim());
     const access = engine === "local" ? { external: false, notice: "已选择纯本地规则；未调用外部模型或混合检索。" } : decideModelAccess({
       authorized: verifyModelAccess(request).allowExternalModel,
-      hasPasscode: request.headers.has("x-demo-passcode"),
+      hasPasscode,
       guestEnabled: process.env.DEEPSEEK_GUEST_ENABLED === "true" && modelConfig()?.provider === "deepseek",
       reserve: () => reserveVisitor(estimateExtractionTokens(text), limitValue(process.env.DEEPSEEK_GUEST_DAILY_CALLS, 20),
         limitValue(process.env.DEEPSEEK_GUEST_DAILY_TOKENS, 200_000)),
     });
     const { external } = access;
-    const notice = "notice" in access ? access.notice : !external ? "未获得外部模型权限，已使用纯本地规则。" : undefined;
+    const notice = "notice" in access ? access.notice
+      : !external ? (hasPasscode ? "外部模型口令无效或服务端未配置口令，已降级使用纯本地规则。" : "未填写外部模型口令，已使用纯本地规则。")
+      : undefined;
     if (!request.headers.get("accept")?.split(",").some((value) => value.trim() === quoteStreamType)) {
       return Response.json(await createQuote(title, text, external, sources, { signal: request.signal, notice }), { status: 201, headers: responseHeaders });
     }

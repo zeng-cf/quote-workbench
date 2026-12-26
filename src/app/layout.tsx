@@ -8,7 +8,7 @@ import type { Metadata } from "next";
 import { Navigation } from "@/components/navigation";
 
 export const metadata: Metadata = {
-  title: "QuoteWorkbench · 非标询价审校",
+  title: { default: "QuoteWorkbench · 非标询价审校", template: "%s · QuoteWorkbench" },
   description: "面向电气制造的非标询价清洗、SKU 匹配与人工审校工作台。",
 };
 

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { asc } from "drizzle-orm";
 import { EvalBoard } from "@/components/eval-board";
 import { modelConfig } from "@/lib/ai";
@@ -5,6 +6,7 @@ import { db } from "@/db";
 import { evalBenchmarks } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "规则 vs 模型评测" };
 
 export default async function EvalPage() {
   const rows = await db.select().from(evalBenchmarks).orderBy(asc(evalBenchmarks.sampleName));

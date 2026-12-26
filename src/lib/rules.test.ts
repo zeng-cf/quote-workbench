@@ -42,6 +42,11 @@ test("演示原文拆为四行；全角字符和带单位小数可抽取", () =>
   assert.equal(parseLocally("变频器 380V 6A IPX4 CE 2台")[0].quantity, 2);
 });
 
+test("超过 50 条明细时本地解析抛出明确的超限提示", async () => {
+  const overLimit = Array.from({ length: 51 }, (_, index) => `断路器 400V 32A IP20 CE ${index + 1}台`).join("\n");
+  await assert.rejects(extractSpecs(overLimit, false), /51 条.*50 条上限/);
+});
+
 test("AI SDK 走兼容 Chat JSON 模式；有证据的结构被接受，无证据电流被拒绝", async (context) => {
   const config = { OPENAI_API_KEY: "synthetic-key", OPENAI_BASE_URL: "https://example.test/v1", OPENAI_MODEL: "synthetic-model", DEMO_PASSCODE: "synthetic-passcode" };
   const saved = new Map(Object.keys(config).map((key) => [key, process.env[key]]));

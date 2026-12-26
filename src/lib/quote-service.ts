@@ -112,6 +112,7 @@ export async function reviewQuote(input: z.infer<typeof reviewSchema>, caller: R
       const margin = lines.some(({ riskFlags }) => riskFlags.some(({ code }) => code === "margin"));
       throw new InputError(`仍有防呆预警${margin ? "（含毛利红线）" : ""}：请核对原因，并明确确认承担例外后再提交。`, 409);
     }
+    const finalTitle = input.title ?? request.title;
     let aliasesLearned = 0;
     if (mayPersist && request.status !== "exported") {
       const corrections = aliasCorrections(lines.filter(({ riskFlags }) => !riskFlags.some(({ code }) => code === "evidence"))
@@ -124,9 +125,22 @@ export async function reviewQuote(input: z.infer<typeof reviewSchema>, caller: R
       }
       for (const { edit, product, riskFlags } of lines) await tx.update(quoteItems).set({ quantity: edit.quantity, matchedSkuId: edit.skuId,
         unitPrice: edit.unitPrice, marginRate: marginBps(edit.unitPrice, product.baseCost), riskFlags }).where(eq(quoteItems.id, edit.id));
-      await tx.update(quoteRequests).set({ status: input.action === "export" ? "exported" : "reviewed" }).where(eq(quoteRequests.id, request.id));
+      await tx.update(quoteRequests).set({ title: finalTitle, status: input.action === "export" ? "exported" : "reviewed" }).where(eq(quoteRequests.id, request.id));
     }
-    return { title: request.title, aliasesLearned, persisted: mayPersist, lines: lines.map(({ edit, product }) => ({ skuCode: product.skuCode, name: product.name,
-      quantity: edit.quantity, unitPrice: edit.unitPrice, total: edit.quantity * edit.unitPrice })) };
+    const marginWarningCount = lines.filter(({ riskFlags }) => riskFlags.some(({ code }) => code === "margin")).length;
+    return {
+      title: finalTitle, aliasesLearned, persisted: mayPersist, marginWarningCount,
+      lines: lines.map(({ edit, product, riskFlags }) => ({
+        id: edit.id,
+        skuCode: product.skuCode,
+        name: product.name,
+        specSummary: `${product.ratedVoltage}V / ${product.ratedCurrent}A / ${product.protectionLevel}${product.certifications.length ? ` / ${product.certifications.join("、")}` : ""}`,
+        quantity: edit.quantity,
+        unitPrice: edit.unitPrice,
+        total: edit.quantity * edit.unitPrice,
+        warnings: riskFlags.filter(({ code }) => code !== "margin").map(({ message }) => message),
+        marginWarning: riskFlags.some(({ code }) => code === "margin"),
+      })),
+    };
   });
 }

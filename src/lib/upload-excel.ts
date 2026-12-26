@@ -83,6 +83,7 @@ export function excelSource(data: Buffer, kind: "xls" | "xlsx") {
   if (workbook.SheetNames.length > maxSheets) throw new InputError("Excel 工作表超过 12 张，请拆分后上传。", 422);
   const blocks: { text: string; label: string }[] = [];
   let characters = 0;
+  let detectedTitle: string | undefined;
   for (const name of workbook.SheetNames) {
     const sheet = workbook.Sheets[name];
     const address = sheet["!fullref"] ?? sheet["!ref"];
@@ -115,6 +116,14 @@ export function excelSource(data: Buffer, kind: "xls" | "xlsx") {
       const signature = fields.includes("description") && fields.some((field) => field && !["description", "exclude", "unit"].includes(field));
       if (signature && total >= 2 && total > best) { header = row; headings = labels; best = total; }
     }
+    if (!detectedTitle && header > range.s.r) {
+      for (let row = range.s.r; row < header; row++) {
+        const line = columns.map((column) => at(row, column)).filter(Boolean).join(" ").trim();
+        if (!line) continue;
+        const candidate = line.replace(/^(?:项目名称|询价标题|项目|标题|工程名称)\s*[:：]\s*/, "").trim().slice(0, 100);
+        if (candidate) { detectedTitle = candidate; break; }
+      }
+    }
     const fields = headings.map(headerField);
     for (let row = header < 0 ? range.s.r : header + 1; row <= range.e.r; row++) {
       const physical = columns.map((column) => at(row, column));
@@ -134,5 +143,6 @@ export function excelSource(data: Buffer, kind: "xls" | "xlsx") {
       }
     }
   }
-  return joinSourceBlocks(blocks);
+  const joined = joinSourceBlocks(blocks);
+  return detectedTitle ? { ...joined, title: detectedTitle } : joined;
 }

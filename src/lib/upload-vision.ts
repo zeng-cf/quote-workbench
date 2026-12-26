@@ -9,6 +9,10 @@ const regions = z.object({ blocks: z.array(z.object({ text: z.string().trim().mi
   left: percentage, top: percentage, right: percentage, bottom: percentage,
 }).strict()).max(100) }).strict();
 
+export function visionConfigured(env: Readonly<Record<string, string | undefined>> = process.env) {
+  return Boolean(env.VISION_API_KEY?.trim() && env.VISION_BASE_URL?.trim() && env.VISION_MODEL?.trim());
+}
+
 /** 截图仅转录，不由视觉模型作 SKU 选择；坐标为模型估计的图片百分比。 */
 export async function visionSource(data: Buffer, mediaType: string, allowExternalModel: boolean) {
   const apiKey = process.env.VISION_API_KEY?.trim();

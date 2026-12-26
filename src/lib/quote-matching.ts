@@ -1,7 +1,7 @@
 import { extractSpecs, extractStreaming, extractionMode, inquiryRows, modelConfig, type MatchContext } from "./ai";
 import { decide, direct } from "./confirmation";
 import { aliasProduct } from "./aliases";
-import type { ExtractedItem, ParseProgress, Product } from "./contracts";
+import { maxQuoteLines, type ExtractedItem, type ParseProgress, type Product } from "./contracts";
 import { diagnosticCategory, InputError } from "./http";
 import { recallSkuCandidates } from "./hybrid-retrieval";
 import { shortlistSku } from "./retrieval-ranking";
@@ -11,15 +11,16 @@ export async function matchQuoteSpecs(text: string, products: Product[], options
   signal?: AbortSignal; progress?: (event: ParseProgress) => void;
 }) {
   const rows = inquiryRows(text);
-  const local = () => extractSpecs(text, false, options.signal).catch(() => {
-    throw new InputError("本地规则无法校验规格，请检查字段范围、单位和行数。", 422);
+  const local = () => extractSpecs(text, false, options.signal).catch((error: unknown) => {
+    if (error instanceof InputError) throw error;
+    throw new InputError(`本地规则无法校验规格，请检查字段范围、单位或行数（单次最多 ${maxQuoteLines} 条明细）。`, 422);
   });
   if (!options.external || !modelConfig()) {
     return { mode: extractionMode(), notice: options.external ? "外部模型未配置，已使用纯本地规则。" : undefined,
       matches: (await local()).map((spec) => ({ spec, decision: direct(options.external ? "fallback" : "baseline"), recalled: [], ...shortlistSku(spec, products), alias: false })) };
   }
 
-  if (rows.length > 50) throw new InputError("询价最多支持 50 个来源行，请拆分后重试。", 422);
+  if (rows.length > maxQuoteLines) throw new InputError(`询价共 ${rows.length} 行，超过单次 ${maxQuoteLines} 条明细上限，请拆分后重试。`, 422);
   const localByRaw = new Map((await local()).map((spec) => [spec.raw, spec]));
   const probes = rows.map((raw): ExtractedItem => localByRaw.get(raw) ?? {
     raw, category: null, voltage: null, current: null, protection: null, certifications: [], quantity: null,

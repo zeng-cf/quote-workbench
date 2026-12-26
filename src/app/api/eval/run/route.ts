@@ -18,7 +18,10 @@ export async function POST(request: Request) {
   let acquired = false;
   try {
     const { compare } = await readJson(request, evalInputSchema);
-    if (compare && !verifyModelAccess(request).allowExternalModel) throw new InputError("对照评测需要有效的外部模型口令。", 403);
+    if (compare && !verifyModelAccess(request).allowExternalModel) {
+      const hasPasscode = Boolean(request.headers.get("x-demo-passcode")?.trim());
+      throw new InputError(hasPasscode ? "外部模型口令无效，请向管理员确认口令后重试。" : "对照评测需要填写有效的外部模型口令。", 403);
+    }
     if (compare && !modelConfig()) throw new InputError("尚未配置外部模型，无法运行混合组。", 503);
     if (running) throw new InputError("另一个评测批次正在运行，请稍后重试。", 409);
     acquired = running = true;
